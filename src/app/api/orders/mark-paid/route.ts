@@ -1,47 +1,17 @@
-// src/app/api/orders/mark-paid/route.ts
 import { NextResponse } from "next/server";
-import { fulfillOrderAndSendWhatsApp } from "@/lib/orderFulfillment";
-
-interface MarkPaidBody {
-  orderId: string;
-}
+import { reference } from "@/lib/borderpay";
+import { reconcilePayment } from "@/lib/orderFulfillment";
 
 export async function POST(req: Request) {
+  const body = await req.json().catch(() => null);
+  if (typeof body?.orderId !== "string" || !reference.test(body.orderId)) {
+    return NextResponse.json({ error: "Nomor pesanan tidak valid" }, { status: 400 });
+  }
   try {
-    const body = (await req.json()) as MarkPaidBody;
-    const orderId = String(body.orderId || "").trim();
-
-    if (!orderId) {
-      return NextResponse.json(
-        { success: false, error: "orderId wajib diisi" },
-        { status: 400 }
-      );
-    }
-
-    const result = await fulfillOrderAndSendWhatsApp(orderId);
-
-    if (!result.success) {
-      return NextResponse.json(
-        {
-          success: false,
-          error: result.error || "Gagal memproses order & mengirim WA",
-        },
-        { status: 500 }
-      );
-    }
-
-    return NextResponse.json(
-      { success: true, orderId },
-      { status: 200 }
-    );
-  } catch (err: any) {
-    console.error("orders/mark-paid fatal error:", err);
-    return NextResponse.json(
-      {
-        success: false,
-        error: err?.message || "Server error",
-      },
-      { status: 500 }
-    );
+    return await reconcilePayment(body.orderId)
+      ? NextResponse.json({ success: true })
+      : NextResponse.json({ error: "Pembayaran Border Pay belum terverifikasi" }, { status: 409 });
+  } catch {
+    return NextResponse.json({ error: "Pesanan belum bisa diproses" }, { status: 503 });
   }
 }

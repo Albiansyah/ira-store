@@ -2,194 +2,172 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Cpu, ShoppingBag, UserRound, Menu, X, LayoutDashboard } from "lucide-react";
 import { useCart } from "@/context/CartContext";
-import { useState, useEffect } from "react";
-import { ShoppingCart, User, Package, Menu, X, Home } from "lucide-react";
+import { supabase } from "@/lib/supabaseClient";
+
+const shortcuts = [
+  ["/products?category=ai_subscription", "Langganan AI"],
+  ["/products?category=ppob", "Pulsa & PPOB"],
+  ["/account/affiliate", "Program Mitra"], // DIUBAH: Mengarah ke dalam dashboard
+  ["/#faq", "FAQ"],
+  ["/#tanya", "Hubungi Tim"],
+];
 
 export default function Header() {
+  const path = usePathname();
   const { totalItems } = useCart();
-  const pathname = usePathname();
-  const [isScrolled, setIsScrolled] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [cartBounce, setCartBounce] = useState(false);
+  const admin = path.startsWith("/admin");
 
-  // Detect scroll for shadow effect
+  const [isExploreOpen, setIsExploreOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
+  // State untuk mendeteksi User
+  const [user, setUser] = useState<any>(null);
+  const [loadingUser, setLoadingUser] = useState(true);
+
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Efek untuk menutup menu saat pindah halaman
   useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 10);
-    };
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
+    setIsExploreOpen(false);
+    setIsMobileMenuOpen(false);
+  }, [path]);
+
+  // Efek untuk mendeteksi sesi login Supabase
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setUser(session?.user || null);
+      setLoadingUser(false);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user || null);
+    });
+
+    return () => subscription.unsubscribe();
   }, []);
 
-  // Cart badge bounce animation when items change
+  // Efek untuk klik di luar dropdown
   useEffect(() => {
-    if (totalItems > 0) {
-      setCartBounce(true);
-      const timer = setTimeout(() => setCartBounce(false), 500);
-      return () => clearTimeout(timer);
-    }
-  }, [totalItems]);
-
-  // Close mobile menu on route change
-  useEffect(() => {
-    setIsMobileMenuOpen(false);
-  }, [pathname]);
-
-  const isActive = (path: string) => pathname === path;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setIsExploreOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
 
   return (
-    <header
-      className={`border-b border-slate-800 bg-slate-950/80 backdrop-blur sticky top-0 z-50 transition-shadow duration-300 ${
-        isScrolled ? "shadow-lg shadow-slate-900/50" : ""
-      }`}
-    >
-      <div className="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
-        {/* Logo */}
-        <Link href="/" className="flex items-baseline gap-2 group">
-          <span className="text-base font-semibold tracking-wide font-poppins bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent group-hover:from-emerald-300 group-hover:to-cyan-300 transition-all">
-            IRA STORE
-          </span>
-          <span className="text-xs text-slate-400 hidden sm:inline font-inter group-hover:text-slate-300 transition-colors">
-            E-Commerce Digital top #1
+    <header className="sticky top-0 z-40 bg-[#f4f4f0] border-b-4 border-black w-full">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
+        
+        {/* LOGO */}
+        <Link href="/" className="flex items-center gap-2 group shrink-0">
+          <div className="bg-cyan-300 border-2 border-black p-1.5 rounded-lg shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] group-hover:-translate-y-0.5 transition-transform">
+            <Cpu size={24} strokeWidth={2.5} className="text-black" aria-hidden="true" />
+          </div>
+          <span className="text-2xl font-black tracking-tighter uppercase">
+            iStore<span className="text-gray-500">.com</span>
           </span>
         </Link>
 
-        {/* Desktop Navigation */}
-        <nav className="hidden md:flex items-center gap-2 text-sm font-inter">
-          <Link
-            href="/"
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all font-medium group ${
-              isActive("/")
-                ? "bg-emerald-500/10 text-emerald-400"
-                : "text-slate-200 hover:text-emerald-400 hover:bg-slate-900/50"
-            }`}
-          >
-            <Home className="w-4 h-4 group-hover:scale-110 transition-transform" />
-            <span>Home</span>
-          </Link>
+        {/* NAVIGASI DESKTOP */}
+        {!admin ? (
+          <nav className="hidden md:flex items-center gap-2" aria-label="Navigasi utama">
+            <Link href="/products" className={`px-4 py-2 font-bold text-sm uppercase border-2 transition-all ${path === "/products" ? "bg-yellow-300 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] -translate-y-0.5" : "border-transparent hover:border-black hover:bg-white"}`}>Katalog</Link>
+            <Link href="/status" className={`px-4 py-2 font-bold text-sm uppercase border-2 transition-all ${path === "/status" ? "bg-yellow-300 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] -translate-y-0.5" : "border-transparent hover:border-black hover:bg-white"}`}>Cek Transaksi</Link>
 
-          <Link
-            href="/products"
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-all font-medium group ${
-              isActive("/products")
-                ? "bg-emerald-500/10 text-emerald-400"
-                : "text-slate-200 hover:text-emerald-400 hover:bg-slate-900/50"
-            }`}
-          >
-            <Package className="w-4 h-4 group-hover:scale-110 transition-transform" />
-            <span>Produk</span>
-          </Link>
+            <div className="relative" ref={dropdownRef}>
+              <button onClick={() => setIsExploreOpen(!isExploreOpen)} className={`flex items-center gap-1 px-4 py-2 font-bold text-sm uppercase border-2 transition-all ${isExploreOpen ? "bg-yellow-300 border-black shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] -translate-y-0.5" : "border-transparent hover:border-black hover:bg-white"}`}>
+                Jelajahi <ChevronDown size={16} className={`transition-transform duration-200 ${isExploreOpen ? "rotate-180" : ""}`} />
+              </button>
 
-          {/* Cart Link with Badge */}
-          <Link
-            href="/checkout"
-            className={`relative flex items-center gap-2 px-4 py-2 rounded-lg transition-all font-medium group ${
-              isActive("/checkout")
-                ? "bg-emerald-500/10 text-emerald-400"
-                : "text-slate-200 hover:text-emerald-400 hover:bg-slate-900/50"
-            }`}
-          >
-            <div className="relative">
-              <ShoppingCart className="w-4 h-4 group-hover:scale-110 transition-transform" />
-              {totalItems > 0 && (
-                <span
-                  className={`absolute -top-2 -right-2 min-w-5 h-5 px-1.5 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 text-white text-[10px] font-bold flex items-center justify-center border-2 border-slate-950 shadow-lg ${
-                    cartBounce ? "animate-bounce" : ""
-                  }`}
-                >
-                  {totalItems > 99 ? "99+" : totalItems}
-                </span>
+              {isExploreOpen && (
+                <div className="absolute top-full left-0 mt-2 w-56 bg-white border-2 border-black shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] rounded-lg overflow-hidden animate-in fade-in slide-in-from-top-2 duration-150 z-50">
+                  <ul className="flex flex-col py-1">
+                    {shortcuts.map(([href, name]) => (
+                      <li key={href}>
+                        <Link href={href} className="block px-4 py-2.5 font-bold text-sm uppercase text-gray-700 hover:bg-cyan-300 hover:text-black transition-colors border-b-2 border-black/10 last:border-0">{name}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </div>
-            <span>Keranjang</span>
-          </Link>
+          </nav>
+        ) : (
+          <div className="hidden md:block">
+            <Link href="/admin/dashboard" className="px-4 py-2 font-black uppercase text-sm bg-black text-white rounded-lg">Dashboard Admin</Link>
+          </div>
+        )}
 
-          <Link
-            href="/admin/login"
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-700 transition-all font-medium group ${
-              isActive("/admin/login")
-                ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
-                : "hover:border-slate-600 hover:bg-slate-900/30 text-slate-300 hover:text-slate-200"
-            }`}
-          >
-            <User className="w-4 h-4 group-hover:scale-110 transition-transform" />
-            <span>Masuk</span>
-          </Link>
-        </nav>
-
-        {/* Mobile Menu Button */}
-        <button
-          onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          className="md:hidden p-2 rounded-lg text-slate-200 hover:bg-slate-900/50 transition-all"
-          aria-label="Toggle menu"
-        >
-          {isMobileMenuOpen ? (
-            <X className="w-5 h-5" />
+        {/* AREA KANAN DESKTOP (Dinamis Berdasarkan Login) */}
+        <div className="hidden md:flex items-center gap-3">
+          {loadingUser ? (
+            <div className="w-32 h-10 bg-gray-200 border-2 border-black rounded-lg animate-pulse" />
+          ) : user ? (
+            /* TAMPILAN JIKA SUDAH LOGIN */
+            <Link href="/account" className="flex items-center gap-2 px-4 py-2.5 bg-green-300 border-2 border-black rounded-lg font-black uppercase text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-green-400 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all">
+              <LayoutDashboard size={18} strokeWidth={2.5} /> <span>Dashboard</span>
+            </Link>
           ) : (
-            <Menu className="w-5 h-5" />
+            /* TAMPILAN JIKA BELUM LOGIN */
+            <Link href="/login" className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-black rounded-lg font-bold text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all">
+              <UserRound size={18} strokeWidth={2.5} /> <span>Masuk / Daftar</span>
+            </Link>
           )}
+
+          <Link href="/checkout" className="relative flex items-center justify-center w-11 h-11 bg-cyan-300 border-2 border-black rounded-lg shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-cyan-400 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" aria-label={`Keranjang, ${totalItems} item`}>
+            <ShoppingBag size={20} strokeWidth={2.5} />
+            {totalItems > 0 && <span className="absolute -top-2 -right-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-500 border-2 border-black text-[10px] font-black text-white shadow-sm">{totalItems}</span>}
+          </Link>
+        </div>
+
+        {/* TOMBOL HAMBURGER MOBILE */}
+        <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="md:hidden flex items-center justify-center w-11 h-11 bg-yellow-400 border-2 border-black rounded-lg shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all">
+          {isMobileMenuOpen ? <X size={24} strokeWidth={2.5} /> : <Menu size={24} strokeWidth={2.5} />}
         </button>
       </div>
 
-      {/* Mobile Navigation */}
+      {/* MENU MOBILE */}
       {isMobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-800 bg-slate-950/95 backdrop-blur">
-          <nav className="max-w-7xl mx-auto px-4 py-3 flex flex-col gap-2 font-inter">
-            <Link
-              href="/"
-              className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-all font-medium ${
-                isActive("/")
-                  ? "bg-emerald-500/10 text-emerald-400"
-                  : "text-slate-200 hover:bg-slate-900/50"
-              }`}
-            >
-              <Home className="w-5 h-5" />
-              <span>Home</span>
-            </Link>
-
-            <Link
-              href="/products"
-              className={`flex items-center gap-3 px-4 py-3 rounded-lg transition-all font-medium ${
-                isActive("/products")
-                  ? "bg-emerald-500/10 text-emerald-400"
-                  : "text-slate-200 hover:bg-slate-900/50"
-              }`}
-            >
-              <Package className="w-5 h-5" />
-              <span>Produk</span>
-            </Link>
-
-            <Link
-              href="/checkout"
-              className={`flex items-center justify-between px-4 py-3 rounded-lg transition-all font-medium ${
-                isActive("/checkout")
-                  ? "bg-emerald-500/10 text-emerald-400"
-                  : "text-slate-200 hover:bg-slate-900/50"
-              }`}
-            >
-              <div className="flex items-center gap-3">
-                <ShoppingCart className="w-5 h-5" />
-                <span>Keranjang</span>
-              </div>
-              {totalItems > 0 && (
-                <span className="min-w-6 h-6 px-2 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500 text-white text-xs font-bold flex items-center justify-center">
-                  {totalItems > 99 ? "99+" : totalItems}
-                </span>
-              )}
-            </Link>
-
-            <Link
-              href="/admin/login"
-              className={`flex items-center gap-3 px-4 py-3 rounded-lg border border-slate-700 transition-all font-medium ${
-                isActive("/admin/login")
-                  ? "border-emerald-500 bg-emerald-500/10 text-emerald-400"
-                  : "text-slate-300 hover:bg-slate-900/30"
-              }`}
-            >
-              <User className="w-5 h-5" />
-              <span>Masuk</span>
-            </Link>
+        <div className="md:hidden absolute top-20 left-0 w-full bg-[#f4f4f0] border-b-4 border-black shadow-lg p-4 animate-in slide-in-from-top-4 duration-200 z-40">
+          <nav className="flex flex-col gap-3">
+            {!admin ? (
+              <>
+                <Link href="/products" className="w-full px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] text-center active:translate-y-1">Katalog</Link>
+                <Link href="/status" className="w-full px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] text-center active:translate-y-1">Cek Transaksi</Link>
+                <div className="mt-2 border-2 border-black p-3 bg-cyan-100">
+                  <p className="font-black uppercase text-xs mb-2 text-gray-500">Jelajahi</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {shortcuts.map(([href, name]) => (
+                      <Link key={href} href={href} className="px-3 py-2 bg-white border-2 border-black font-bold text-xs uppercase text-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">{name}</Link>
+                    ))}
+                  </div>
+                </div>
+                
+                {/* TOMBOL AKUN MOBILE DINAMIS */}
+                <div className="flex gap-3 mt-4">
+                  {user ? (
+                    <Link href="/account" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-green-300 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                      <LayoutDashboard size={18} /> Dashboard
+                    </Link>
+                  ) : (
+                    <Link href="/login" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                      <UserRound size={18} /> Masuk / Daftar
+                    </Link>
+                  )}
+                  <Link href="/checkout" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                    <ShoppingBag size={18} /> Cart ({totalItems})
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <Link href="/admin/dashboard" className="w-full px-4 py-3 bg-black text-white border-2 border-black font-black uppercase text-center shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">Dashboard Admin</Link>
+            )}
           </nav>
         </div>
       )}

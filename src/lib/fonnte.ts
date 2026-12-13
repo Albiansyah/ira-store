@@ -1,6 +1,6 @@
 // src/lib/fonnte.ts
 
-const FONNTE_TOKEN = process.env.FONNTE_TOKEN;
+const FONNTE_TOKEN = process.env.FONNTE_API_KEY ?? process.env.FONNTE_TOKEN;
 
 export interface SendWhatsAppResult {
   success: boolean;
@@ -36,12 +36,13 @@ export async function sendWhatsAppMessage(
         Authorization: FONNTE_TOKEN,
       },
       body: formData,
+      signal: AbortSignal.timeout(15000),
     });
 
     const data = await res.json().catch(() => null);
 
-    if (!res.ok) {
-      console.error("Fonnte API error:", data);
+    if (!res.ok || data?.status !== true) {
+      console.error("Fonnte rejected the message", res.status);
       return {
         success: false,
         error: "Fonnte API mengembalikan error",

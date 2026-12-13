@@ -1,245 +1,180 @@
-// src/lib/orderFulfillment.ts
+import { mode, verifyPayment } from "./borderpay";
+import { getSupabaseAdmin } from "./supabaseServerClient";
+import { topup } from "./digiflazz"; // Import fungsi topup dari helper Digiflazz
 
-import { db } from "./db"; // Gunakan Prisma, bukan Supabase
-import { sendWhatsAppMessage } from "./fonnte";
-
-interface PaymentInfo {
-  amount?: number;
-  payment_method?: string;
+export async function reconcilePayment(orderId: string) {
+  const amount = await verifyPayment(orderId);
+  return amount !== null && fulfillVerifiedPayment(orderId, amount, `borderpay:${mode()}`);
 }
 
-export async function fulfillOrderAndSendWhatsApp(
-  orderId: string,
-  paymentInfo?: PaymentInfo
-): Promise<{ success: boolean; error?: string }> {
+export async function fulfillVerifiedPayment(orderId: string, amount: number, marker: string | null) {
+  const db = getSupabaseAdmin();
+  const { data: preparation, error } = await db.rpc("prepare_paid_order", {
+    order_ref: orderId, verified_amount: amount, provider_marker: marker,
+  });
+  
+  if (error) throw error;
+  if (preparation === "complete") return true;
+  if (preparation !== "ready") return false;
+
+  const now = new Date().toISOString();
+  const stale = new Date(Date.now() - 5 * 60_000).toISOString();
+  
+  const { data: order, error: claimError } = await db.from("orders")
+    .update({ delivery_claimed_at: now }).eq("id", orderId).eq("status", "paid")
+    .or(`delivery_claimed_at.is.null,delivery_claimed_at.lt.${stale}`)
+    .select("id").maybeSingle();
+    
+  if (claimError) throw claimError;
+  if (!order) {
+    const { data: current } = await db.from("orders").select("status").eq("id", orderId).single();
+    if (current?.status === "completed") return true;
+    throw new Error("Delivery in progress");
+  }
+
+  async function completeDelivery() {
+    const { error: completionError } = await db.from("orders")
+      .update({ status: "completed", delivery_claimed_at: null })
+      .eq("id", orderId).eq("delivery_claimed_at", now);
+    if (completionError) throw completionError;
+    return true;
+  }
+
+  let deliverySaved = false;
   try {
-    console.log(`[Fulfillment] Processing order ${orderId}...`);
+    const { data: items, error: itemError } = await db.from("order_items")
+      .select(`
+        id, quantity, effective_unit_count, target_data,
+        products!inner(name, product_type, file_url, username, password, api_key, provider_sku)
+      `)
+      .eq("order_id", orderId);
+      
+    if (itemError || !items?.length) throw new Error("Order items unavailable");
 
-    // 1. Ambil order beserta item, info produk, dan affiliate (pakai Prisma)
-    const order = await db.order.findUnique({
-      where: { id: orderId },
-      include: {
-        orderItems: {
-          include: {
-            product: true, // Ambil relasi produk
-          },
-        },
-        affiliate: true, // Ambil data affiliate jika ada
-      },
-    });
-
-    if (!order) {
-      console.error("[Fulfillment] Order not found in DB");
-      return { success: false, error: "Order tidak ditemukan" };
+    const itemIds = items.map(i => i.id);
+    const { data: priorDeliveries, error: deliveryError } = await db.from("order_deliveries")
+      .select("id").in("order_item_id", itemIds).limit(1);
+      
+    if (deliveryError) throw deliveryError;
+    
+    if (priorDeliveries && priorDeliveries.length > 0) {
+      deliverySaved = true;
+      return await completeDelivery();
     }
 
-    console.log(`[Fulfillment] Order found. Current status: ${order.status}`);
+    const deliveriesToInsert: any[] = [];
 
-    // Kalau sudah paid/completed, jangan kirim dobel & jangan kasih komisi dobel
-    if (order.status === "paid" || order.status === "completed") {
-      console.log("[Fulfillment] Order sudah diproses sebelumnya:", orderId);
-      return { success: true };
-    }
+    for (const item of items) {
+      const product = Array.isArray(item.products) ? item.products[0] : item.products;
 
-    const items = order.orderItems;
-    if (!items || items.length === 0) {
-      console.error("[Fulfillment] Order items empty");
-      return {
-        success: false,
-        error: "Item order tidak ditemukan untuk order ini",
-      };
-    }
+      // ─── A. PRODUK PPOB (DIGIFLAZZ) ───
+      if (product.product_type === "ppob") {
+        if (!product.provider_sku) throw new Error(`SKU Digiflazz untuk ${product.name} belum diatur.`);
+        if (!item.target_data) throw new Error(`Nomor tujuan untuk ${product.name} kosong.`);
 
-    console.log(`[Fulfillment] Found ${items.length} items in order`);
+        const refId = `INV-${Date.now()}-${item.id.slice(0, 8)}`; // Ref ID Unik
+        let textContent = "Sedang diproses oleh penyedia...";
 
-    // 2. Pisahkan berdasarkan product type
-    const gmailItems = items.filter((item) => item.product.productType === "gmail");
-    const ebookItems = items.filter((item) => item.product.productType === "ebook");
-    const templateItems = items.filter((item) => item.product.productType === "template");
+        try {
+          // Panggil Digiflazz
+          const result = await topup({
+            sku: product.provider_sku,
+            customerNo: item.target_data,
+            refId: refId,
+          });
 
-    console.log(`[Fulfillment] Items: Gmail=${gmailItems.length}, Ebook=${ebookItems.length}, Template=${templateItems.length}`);
+          // Simpan status ke order_items
+          await db.from("order_items").update({
+            provider_order_id: refId,
+            provider_status: result.status,
+          }).eq("id", item.id);
 
-    let message = `*✅ KONFIRMASI PEMBAYARAN*\n`;
-    message += `Pembayaran Anda telah berhasil diverifikasi.\n\n`;
-    message += `━━━━━━━━━━━━━━━━━━━━━\n`;
-    message += `📋 *INFORMASI PESANAN*\n`;
-    message += `  Order ID: ${orderId}\n`;
-    message += `  Email: ${order.buyerEmail}\n`;
-    if (paymentInfo?.payment_method) {
-      message += `  Metode: ${paymentInfo.payment_method}\n`;
-    }
-    if (paymentInfo?.amount) {
-      message += `  Total: Rp ${paymentInfo.amount.toLocaleString("id-ID")}\n`;
-    }
-    message += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-
-    // 3. PROSES GMAIL ITEMS (jika ada)
-    if (gmailItems.length > 0) {
-      const totalGmailUnits = gmailItems.reduce(
-        (sum, it) => sum + it.effectiveUnitCount,
-        0
-      );
-
-      console.log(`[Fulfillment] Fetching ${totalGmailUnits} Gmail accounts...`);
-
-      // Ambil stok akun Gmail
-      const availableAccounts = await db.accountsStock.findMany({
-        where: { isUsed: false },
-        take: totalGmailUnits,
-      });
-
-      console.log(`[Fulfillment] Available Gmail stock: ${availableAccounts.length}`);
-
-      if (availableAccounts.length < totalGmailUnits) {
-        console.error(
-          `[Fulfillment] Stok Gmail kurang. Dibutuhkan ${totalGmailUnits}, tersedia ${availableAccounts.length}`
-        );
-        return {
-          success: false,
-          error: "Stok akun Gmail kurang untuk memproses order ini",
-        };
-      }
-
-      // Tandai stok sebagai terpakai dengan assigned_order_item_id
-      console.log(`[Fulfillment] Marking Gmail accounts as used...`);
-      let stockIndex = 0;
-      for (const item of gmailItems) {
-        const accountsForItem = availableAccounts.slice(
-          stockIndex,
-          stockIndex + item.effectiveUnitCount
-        );
-        const accountIds = accountsForItem.map((a) => a.id);
-
-        console.log(`[Fulfillment] Assigning ${accountIds.length} accounts to item ${item.id}`);
-
-        // Update menggunakan Prisma
-        await db.accountsStock.updateMany({
-          where: { id: { in: accountIds } },
-          data: {
-            isUsed: true,
-            assignedOrderItemId: item.id,
-          },
-        });
-
-        stockIndex += item.effectiveUnitCount;
-      }
-
-      console.log(`[Fulfillment] Gmail stock updated successfully`);
-
-      // Build pesan akun Gmail
-      message += `🔐 *AKUN GMAIL* (${totalGmailUnits} akun)\n\n`;
-      const lines = availableAccounts.map((acc) => {
-        return `Email: ${acc.username}\nPassword: ${acc.password}`;
-      });
-      message += lines.join("\n\n");
-      message += `\n`;
-      message += `━━━━━━━━━━━━━━━━━━━━━\n`;
-      message += `⚠️ *PENTING - Keamanan Akun*\n\n`;
-      message += `  Demi keamanan, harap segera:\n`;
-      message += `  1. Login ke akun Anda\n`;
-      message += `  2. Ganti password default\n`;
-      message += `  3. Simpan kredensial dengan aman\n`;
-      message += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-    }
-
-    // 4. PROSES E-BOOK ITEMS
-    if (ebookItems.length > 0) {
-      message += `📚 *E-BOOK PREMIUM*\n\n`;
-      for (const item of ebookItems) {
-        message += `📖 *${item.product.name}*`;
-        if (item.quantity > 1) message += ` (${item.quantity}x)\n`;
-        else message += `\n`;
-        
-        if (item.product.fileUrl) message += `🔗 Download: ${item.product.fileUrl}\n`;
-        else message += `⚠️ Link download akan dikirim segera via email\n`;
-        message += `\n`;
-      }
-    }
-
-    // 5. PROSES TEMPLATE ITEMS
-    if (templateItems.length > 0) {
-      message += `💻 *WORDPRESS TEMPLATES*\n\n`;
-      for (const item of templateItems) {
-        message += `📂 *${item.product.name}*`;
-        if (item.quantity > 1) message += ` (${item.quantity}x)\n`;
-        else message += `\n`;
-        
-        if (item.product.fileUrl) message += `🔗 Download: ${item.product.fileUrl}\n`;
-        else message += `⚠️ Link download akan dikirim segera via email\n`;
-        message += `\n`;
-      }
-    }
-
-    // 6. Closing message
-    message += `_Jika ada pertanyaan, jangan ragu untuk menghubungi kami._\n`;
-    message += `Terima kasih atas kepercayaan Anda. 🙏\n\n`;
-    message += `_Pesan otomatis - Mohon tidak membalas_`;
-
-    // 7. Kirim WhatsApp
-    const target = String(order.buyerPhone || "").trim();
-    if (!target) {
-      return { success: false, error: "Nomor WhatsApp di order kosong" };
-    }
-
-    console.log(`[Fulfillment] Sending WhatsApp to ${target}...`);
-    const waResult = await sendWhatsAppMessage(target, message);
-
-    if (!waResult.success) {
-      console.error("[Fulfillment] Gagal kirim WA:", waResult.error);
-      return { success: false, error: "Gagal mengirim WhatsApp ke pembeli" };
-    }
-
-    // 8. Log WhatsApp ke database
-    await db.whatsappLog.create({
-      data: {
-        orderId: orderId,
-        toNumber: target,
-        message: message,
-        status: waResult.success ? "sent" : "failed",
-        responseRaw: waResult.raw ? JSON.parse(JSON.stringify(waResult.raw)) : null,
-      },
-    });
-
-    // ==========================================
-    // 9. FITUR BARU: SISTEM KOMISI AFFILIATE
-    // ==========================================
-    if (order.affiliateId && paymentInfo?.amount) {
-      // SETTING KOMISI: Misalnya 10% dari total belanja
-      const KOMISI_PERSEN = 0.10; 
-      const nominalKomisi = Math.floor(paymentInfo.amount * KOMISI_PERSEN);
-
-      try {
-        await db.affiliate.update({
-          where: { id: order.affiliateId },
-          data: {
-            balance: {
-              increment: nominalKomisi // Otomatis nambah saldo di TiDB
-            }
+          if (result.status === "Sukses") {
+            textContent = `Transaksi Sukses. SN: ${result.sn || "-"}\nPesan: ${result.message}`;
+          } else if (result.status === "Gagal") {
+            textContent = `Transaksi Gagal. Pesan: ${result.message}. Silakan hubungi admin.`;
+          } else {
+            textContent = `Transaksi Pending. Sedang menunggu respon penyedia.`;
           }
+        } catch (err: any) {
+          console.error("Digiflazz Error:", err.message);
+          textContent = `Gagal terhubung ke penyedia: ${err.message}`;
+          await db.from("order_items").update({ provider_status: "failed" }).eq("id", item.id);
+        }
+
+        deliveriesToInsert.push({
+          order_item_id: item.id,
+          delivery_type: 'text',
+          text_content: textContent
         });
-        console.log(`[Fulfillment] 💰 Komisi Rp${nominalKomisi} ditambahkan ke Affiliate ID: ${order.affiliateId}`);
-      } catch (affErr) {
-        console.error("[Fulfillment] Gagal menambah komisi affiliate:", affErr);
-        // Kita tidak mereturn error di sini karena WA dan Order sudah diproses
+      }
+      // ─── B. PRODUK GMAIL / AI STOK AKUN ───
+      else if (product.product_type === "gmail" || (product.product_type === "ai" && !product.file_url && !product.api_key && !product.username)) {
+        const { data: stock, error: stockError } = await db.from("accounts_stock")
+          .select("username, password").eq("assigned_order_item_id", item.id);
+          
+        if (stockError || stock?.length !== item.effective_unit_count) {
+          throw new Error("Assigned stock unavailable");
+        }
+        
+        deliveriesToInsert.push(...stock.map(account => ({
+          order_item_id: item.id,
+          delivery_type: 'account',
+          username: account.username,
+          password: account.password
+        })));
+      } 
+      // ─── C. LANGGANAN AI / API KEY ───
+      else if (product.product_type === "ai_subscription" && product.api_key) {
+        for (let i = 0; i < item.quantity; i++) {
+          deliveriesToInsert.push({
+            order_item_id: item.id,
+            delivery_type: 'api_key',
+            api_key: product.api_key
+          });
+        }
+      } 
+      // ─── D. PRODUK AI AKUN STATIS ───
+      else if (product.product_type === "ai" && product.username && product.password) {
+        for (let i = 0; i < item.quantity; i++) {
+          deliveriesToInsert.push({
+            order_item_id: item.id,
+            delivery_type: 'account',
+            username: product.username,
+            password: product.password
+          });
+        }
+      }
+      
+      // ─── E. PRODUK FILE (EBOOK/TEMPLATE) ───
+      if (product.file_url) {
+        deliveriesToInsert.push({
+          order_item_id: item.id,
+          delivery_type: 'file',
+          file_url: product.file_url
+        });
+      }
+
+      if (!deliveriesToInsert.some(d => d.order_item_id === item.id)) {
+        deliveriesToInsert.push({
+          order_item_id: item.id,
+          delivery_type: 'text',
+          text_content: "Produk ini tidak memerlukan data akses khusus."
+        });
       }
     }
 
-    // 10. Update status order jadi completed
-    await db.order.update({
-      where: { id: orderId },
-      data: {
-        status: "completed",
-        paymentReference: paymentInfo?.payment_method || null,
-      },
-    });
+    const { error: insertError } = await db.from("order_deliveries").insert(deliveriesToInsert);
+    if (insertError) throw insertError;
 
-    console.log(`[Fulfillment] ✅ Order ${orderId} completed successfully!`);
-    return { success: true };
-  } catch (err: any) {
-    console.error("[Fulfillment] 💥 Fatal error:", err);
-    return {
-      success: false,
-      error: err?.message || "Error tidak diketahui saat memproses order",
-    };
+    deliverySaved = true;
+    return await completeDelivery();
+
+  } catch (error) {
+    if (!deliverySaved) {
+      await db.from("orders").update({ delivery_claimed_at: null })
+        .eq("id", orderId).eq("delivery_claimed_at", now);
+    }
+    throw error;
   }
 }

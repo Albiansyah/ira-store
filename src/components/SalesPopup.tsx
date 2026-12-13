@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ShoppingBag, CheckCircle2 } from "lucide-react";
 
-// 👇 DATABASE PALSU (Bisa ditambahin sesuka hati)
+//  DATABASE PALSU (Bisa ditambahin sesuka hati)
 const names = [
   "Andi", "Budi", "Citra", "Dewi", "Eko", "Fajar", "Gita", "Hendra", 
   "Indra", "Joko", "Kevin", "Lina", "Maya", "Nanda", "Oscar", "Putri", 
@@ -87,7 +87,7 @@ export default function SalesPopup() {
           <div className="flex-1 min-w-0">
             <p className="text-xs font-medium text-slate-400 flex items-center justify-between">
               <span>Pesanan Baru</span>
-              <span className="text-[10px] text-slate-500">{data.time}</span>
+              <span className="text-base text-slate-500">{data.time}</span>
             </p>
             <p className="text-sm font-bold text-white truncate">
               {data.name} <span className="text-slate-500 font-normal">di</span> {data.city}

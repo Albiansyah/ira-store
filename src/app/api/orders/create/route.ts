@@ -1,29 +1,32 @@
 // src/app/api/orders/create/route.ts
+import { checkoutPrice } from "@/lib/price";
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabaseServerClient";
-import { buildPakasirPayUrl } from "@/lib/pakasir";
+import { createPayment, mode } from "@/lib/borderpay";
 
 interface CreateOrderItemInput {
   productId: string;
   quantity: number;
+  target_data?: string | null; // TAMBAHAN: Menerima data nomor HP/ID untuk PPOB
 }
 
 interface CreateOrderBody {
   buyerEmail: string;
   buyerPhone: string;
   items: CreateOrderItemInput[];
+  referralCode?: string;
 }
 
 export async function POST(req: Request) {
   try {
-    // Inisialisasi Supabase Admin Client
     const supabase = getSupabaseAdmin();
-    
+
     const body = (await req.json()) as CreateOrderBody;
 
     const buyerEmail = String(body.buyerEmail || "").trim();
     const buyerPhone = String(body.buyerPhone || "").trim();
     const items = Array.isArray(body.items) ? body.items : [];
+    const referralCode = body.referralCode ? String(body.referralCode).trim() : undefined;
 
     // Validasi input
     if (!buyerEmail || !buyerPhone) {
@@ -43,10 +46,10 @@ export async function POST(req: Request) {
     // Get unique product IDs
     const productIds = [...new Set(items.map((it) => it.productId))];
 
-    // Fetch products from database - INCLUDE product_type dan file_url
+    // Fetch products from database
     const { data: productsData, error: productsError } = await supabase
       .from("products")
-      .select("id, name, price, unit_count, is_active, product_type, file_url")
+      .select("id, name, price, discount_price, unit_count, is_active, product_type, file_url")
       .in("id", productIds);
 
     if (productsError || !productsData) {
@@ -54,9 +57,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            "Gagal mengambil data produk: " +
-            (productsError?.message || "unknown error"),
+          error: "Gagal mengambil data produk: " + (productsError?.message || "unknown error"),
         },
         { status: 500 }
       );
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
 
     // Create products map for quick lookup
     const productsMap = new Map(
-      productsData.map((p: any) => [p.id as string, p])
+      productsData.map((p: any) => [p.id as string, { ...p, price: checkoutPrice(p.price, p.discount_price) }])
     );
 
     // Normalize and validate items
@@ -73,6 +74,7 @@ export async function POST(req: Request) {
       quantity: number;
       unitCount: number;
       totalPrice: number;
+      targetData: string | null; // TAMBAHAN
     }[] = [];
 
     try {
@@ -85,7 +87,14 @@ export async function POST(req: Request) {
           throw new Error(`Produk ${product.name} tidak aktif`);
         }
 
-        const qty = Math.max(1, Number(item.quantity) || 1);
+        // TAMBAHAN: Validasi Target Data untuk PPOB
+        const targetData = item.target_data ? String(item.target_data).trim() : null;
+        if (product.product_type === 'ppob' && !targetData) {
+          throw new Error(`Nomor tujuan/Target HP untuk ${product.name} wajib diisi.`);
+        }
+
+        const qty = Number(item.quantity);
+        if (!Number.isSafeInteger(qty) || qty < 1) throw new Error("Jumlah produk tidak valid");
         const unitCount = (product.unit_count as number) * qty;
         const totalPrice = (product.price as number) * qty;
 
@@ -94,6 +103,7 @@ export async function POST(req: Request) {
           quantity: qty,
           unitCount,
           totalPrice,
+          targetData, // Simpan ke objek normalized
         };
       });
     } catch (e: any) {
@@ -108,22 +118,17 @@ export async function POST(req: Request) {
     }
 
     // Calculate totals
-    const totalUnits = normalized.reduce(
-      (sum, it) => sum + it.unitCount,
-      0
-    );
-    const grandTotal = normalized.reduce(
-      (sum, it) => sum + it.totalPrice,
-      0
-    );
+    const totalUnits = normalized.reduce((sum, it) => sum + it.unitCount, 0);
+    const grandTotal = normalized.reduce((sum, it) => sum + it.totalPrice, 0);
+
+    if (!Number.isSafeInteger(grandTotal) || grandTotal < 1000) {
+      return NextResponse.json({ success: false, error: "Minimum pembayaran Rp1.000" }, { status: 400 });
+    }
+    const paymentMode = mode();
 
     // Separate gmail and non-gmail products
-    const gmailProducts = normalized.filter(
-      (it) => it.product.product_type === "gmail"
-    );
-    const ebookProducts = normalized.filter(
-      (it) => it.product.product_type === "ebook"
-    );
+    const gmailProducts = normalized.filter((it) => it.product.product_type === "gmail");
+    const ebookProducts = normalized.filter((it) => it.product.product_type === "ebook");
     const otherProducts = normalized.filter(
       (it) => it.product.product_type !== "gmail" && it.product.product_type !== "ebook"
     );
@@ -132,35 +137,23 @@ export async function POST(req: Request) {
 
     // Check stock ONLY for gmail products
     if (gmailProducts.length > 0) {
-      const totalGmailUnits = gmailProducts.reduce(
-        (sum, it) => sum + it.unitCount,
-        0
-      );
-
-      console.log(`[Order Create] Checking stock for ${totalGmailUnits} Gmail accounts...`);
+      const totalGmailUnits = gmailProducts.reduce((sum, it) => sum + it.unitCount, 0);
 
       const { data: stockRows, error: stockErr } = await supabase
         .from("accounts_stock")
         .select("id, is_used");
 
       if (stockErr) {
-        console.error("Stock check error:", stockErr);
         return NextResponse.json(
           {
             success: false,
-            error:
-              "Gagal mengecek stok akun: " +
-              (stockErr?.message || "unknown error"),
+            error: "Gagal mengecek stok akun: " + (stockErr?.message || "unknown error"),
           },
           { status: 500 }
         );
       }
 
-      const availableStock = (stockRows ?? []).filter(
-        (row: any) => row.is_used !== true
-      ).length;
-
-      console.log(`[Order Create] Available Gmail stock: ${availableStock}`);
+      const availableStock = (stockRows ?? []).filter((row: any) => row.is_used !== true).length;
 
       if (availableStock < totalGmailUnits) {
         return NextResponse.json(
@@ -176,7 +169,6 @@ export async function POST(req: Request) {
     // Validate ebook products have file_url
     for (const item of ebookProducts) {
       if (!item.product.file_url) {
-        console.error(`[Order Create] E-book ${item.product.name} missing file_url`);
         return NextResponse.json(
           {
             success: false,
@@ -187,12 +179,31 @@ export async function POST(req: Request) {
       }
     }
 
+    // LOGIC CARI AFFILIATE ID BERDASARKAN REFERRAL CODE
+    let affiliateId = null;
+    if (referralCode) {
+      try {
+        const { data: affData, error: affError } = await supabase
+          .from("affiliates")
+          .select("id, status")
+          .eq("referral_code", referralCode)
+          .single();
+
+        if (affData && affData.status === "active") {
+          affiliateId = affData.id;
+        }
+      } catch (err) {
+        console.log(`[Order Create] Error finding affiliate code: ${err}`);
+      }
+    }
+
     // Insert order to database
     const orderPayload: any = {
       buyer_email: buyerEmail,
       buyer_phone: buyerPhone,
       status: "pending",
-      // payment_reference akan diisi setelah payment berhasil
+      payment_reference: `borderpay:${paymentMode}`,
+      affiliate_id: affiliateId,
     };
 
     const { data: orderInsert, error: orderErr } = await supabase
@@ -206,16 +217,13 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            "Gagal membuat order: " +
-            (orderErr?.message || "unknown error"),
+          error: "Gagal membuat order: " + (orderErr?.message || "unknown error"),
         },
         { status: 500 }
       );
     }
 
     const orderId: string = orderInsert.id;
-    console.log(`[Order Create] Order created: ${orderId}`);
 
     // Insert order items
     const orderItemsPayload = normalized.map((it) => ({
@@ -225,6 +233,7 @@ export async function POST(req: Request) {
       effective_unit_count: it.unitCount,
       unit_price: it.product.price,
       total_price: it.totalPrice,
+      target_data: it.targetData, // TAMBAHAN: Simpan Nomor HP ke Supabase!
     }));
 
     const { error: itemsErr } = await supabase
@@ -236,34 +245,13 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           success: false,
-          error:
-            "Gagal menyimpan item order: " +
-            (itemsErr?.message || "unknown error"),
+          error: "Gagal menyimpan item order: " + (itemsErr?.message || "unknown error"),
         },
         { status: 500 }
       );
     }
 
-    console.log(`[Order Create] ${orderItemsPayload.length} items inserted`);
-
-    // Build payment URL using Pakasir
-    const paymentUrl = buildPakasirPayUrl({
-      orderId,
-      amount: grandTotal,
-    });
-
-    if (!paymentUrl) {
-      console.error("Failed to build payment URL");
-      return NextResponse.json(
-        {
-          success: false,
-          error: "Gagal membuat URL pembayaran. Hubungi admin.",
-        },
-        { status: 500 }
-      );
-    }
-
-    console.log(`[Order Create] Payment URL created for order ${orderId}`);
+    const paymentUrl = await createPayment(orderId, grandTotal);
 
     return NextResponse.json(
       {
@@ -280,8 +268,7 @@ export async function POST(req: Request) {
     return NextResponse.json(
       {
         success: false,
-        error:
-          "Terjadi kesalahan di server: " + (err?.message || "unknown error"),
+        error: "Checkout belum bisa diproses. Coba lagi atau hubungi admin.",
       },
       { status: 500 }
     );
