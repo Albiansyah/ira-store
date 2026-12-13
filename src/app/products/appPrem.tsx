@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Download, Star, MonitorSmartphone } from "lucide-react";
+import { Download, Star, MonitorSmartphone, ChevronDown } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 interface Product {
@@ -98,9 +98,31 @@ export default function AppPremiumProducts({ onBack }: AppPremiumProductsProps) 
                 <h3 className="font-black text-lg text-black mb-2 line-clamp-2 min-h-[3.5rem] uppercase leading-tight">
                   {app.name}
                 </h3>
-                <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-4 flex-grow">
-                  {app.description || "Tidak ada deskripsi."}
-                </p>
+                
+                {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
+                <div className="flex-grow mb-4">
+                  {/* Teks Deskripsi Singkat (Maksimal 2 baris) */}
+                  <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-2">
+                    {app.description || "Tidak ada deskripsi."}
+                  </p>
+                  
+                  {/* Tombol Accordion (Hanya muncul jika deskripsi cukup panjang) */}
+                  {app.description && app.description.length > 60 && (
+                    <details className="group/details">
+                      <summary className="text-xs font-black uppercase text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
+                        <span className="group-open/details:hidden flex items-center gap-1">
+                          + Baca Selengkapnya <ChevronDown size={14} />
+                        </span>
+                        <span className="hidden group-open/details:flex items-center gap-1">
+                          - Tutup Deskripsi <ChevronDown size={14} className="rotate-180" />
+                        </span>
+                      </summary>
+                      <div className="mt-3 bg-[#f4f4f0] border-2 border-black p-3 rounded-lg text-xs sm:text-sm font-medium text-gray-700 leading-relaxed whitespace-pre-wrap animate-in slide-in-from-top-1 duration-200 max-h-48 overflow-y-auto">
+                        {app.description}
+                      </div>
+                    </details>
+                  )}
+                </div>
 
                 {/* Dummy Rating & Downloads (Silakan sesuaikan jika ada di DB) */}
                 <div className="flex flex-wrap gap-2 mb-4">

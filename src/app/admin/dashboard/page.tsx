@@ -10,8 +10,8 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { 
   ClipboardList, Package, CircleDollarSign, DatabaseZap, LogOut, Search, 
-  CheckCircle2, Clock, Copy, Check, Trash2, Eye, Filter, AlertCircle, 
-  TrendingUp, Lock, Unlock, X, ChevronDown, ListFilter, Plus
+  CheckCircle2, Clock, Copy, Check, Trash2, Eye, AlertCircle, 
+  TrendingUp, Lock, Unlock, X, ChevronDown
 } from "lucide-react";
 
 const adminMenus = [
@@ -492,12 +492,13 @@ export default function AdminDashboardPage() {
       </aside>
 
       {/* ─── MAIN CONTENT ─── */}
-      <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 space-y-6 lg:space-y-8 overflow-hidden">
+      {/* PERBAIKAN: overflow-hidden diganti menjadi overflow-x-hidden agar tidak memotong layout saat offside */}
+      <div className="flex-1 w-full p-4 sm:p-6 lg:p-8 space-y-6 lg:space-y-8 overflow-x-hidden min-w-0">
         <h1 className="sr-only">{stockPage ? "Stok akun Gmail" : productCategory ? categoryLabels[productCategory] : "Admin Dashboard"}</h1>
 
         {activeTab === "overview" && (
           <>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6 w-full min-w-0">
               <div className="bg-cyan-300 border-4 border-black p-4 sm:p-6 rounded-2xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] flex flex-col justify-center relative overflow-hidden group">
                 <div className="absolute top-0 right-0 w-16 h-16 bg-white opacity-20 rounded-bl-full" />
                 <div className="flex items-center justify-between mb-3 sm:mb-4">
@@ -547,9 +548,10 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            <div className="bg-white border-4 border-black rounded-2xl p-4 sm:p-8 shadow-[6px_6px_0px_0px_rgba(0,0,0,1)]">
+            {/* PERBAIKAN: Menambahkan w-full dan min-w-0 agar Overview tidak offside */}
+            <div className="bg-white border-4 border-black rounded-2xl p-4 sm:p-8 shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] w-full min-w-0">
               <Overview orders={orders} links={
-                <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 mt-4">
+                <div className="flex flex-col sm:flex-row gap-2 sm:gap-3 mt-4 w-full">
                   <button className="w-full sm:w-auto px-4 sm:px-5 py-2.5 bg-yellow-400 border-2 border-black font-black uppercase text-xs sm:text-sm rounded-xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" onClick={() => goTo("orders")}>Lihat Pesanan</button>
                   <button className="w-full sm:w-auto px-4 sm:px-5 py-2.5 bg-white border-2 border-black font-black uppercase text-xs sm:text-sm rounded-xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" onClick={() => goTo("gmail-manage")}>Kelola Gmail</button>
                 </div>

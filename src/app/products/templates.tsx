@@ -11,7 +11,8 @@ import {
   ShoppingCart,
   Zap,
   Check,
-  PackageOpen
+  PackageOpen,
+  ChevronDown
 } from "lucide-react";
 
 interface TemplateProductsProps {
@@ -126,9 +127,29 @@ export default function TemplateProducts({ onBack }: TemplateProductsProps) {
                       {product.name}
                     </h3>
                     
-                    <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-4 flex-grow">
-                      {product.description || "Template premium siap pakai untuk website WordPress Anda. Ringan, SEO Friendly, dan mudah digunakan."}
-                    </p>
+                    {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
+                    <div className="flex-grow mb-4">
+                      <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-2">
+                        {product.description || "Template premium siap pakai untuk website WordPress Anda. Ringan, SEO Friendly, dan mudah digunakan."}
+                      </p>
+
+                      {/* Tombol Accordion (Hanya muncul jika deskripsi cukup panjang) */}
+                      {product.description && product.description.length > 60 && (
+                        <details className="group/details">
+                          <summary className="text-xs font-black uppercase text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
+                            <span className="group-open/details:hidden flex items-center gap-1">
+                              + Baca Selengkapnya <ChevronDown size={14} />
+                            </span>
+                            <span className="hidden group-open/details:flex items-center gap-1">
+                              - Tutup Deskripsi <ChevronDown size={14} className="rotate-180" />
+                            </span>
+                          </summary>
+                          <div className="mt-3 bg-[#f4f4f0] border-2 border-black p-3 rounded-lg text-xs sm:text-sm font-medium text-gray-700 leading-relaxed whitespace-pre-wrap animate-in slide-in-from-top-1 duration-200 max-h-48 overflow-y-auto">
+                            {product.description}
+                          </div>
+                        </details>
+                      )}
+                    </div>
 
                     {/* Features / Tags */}
                     <div className="flex flex-wrap gap-1.5 mb-4">

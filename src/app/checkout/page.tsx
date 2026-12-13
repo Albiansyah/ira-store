@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { useCart } from "@/context/CartContext";
 import {
-  ShieldCheck, ShoppingBag, Zap, Smartphone, Mail, Trash2, Minus, Plus, AlertCircle, Info, CheckCircle2, ArrowRight
+  ShieldCheck, ShoppingBag, Zap, Smartphone, Mail, Trash2, Minus, Plus, AlertCircle, Info, CheckCircle2, ArrowRight, ChevronDown
 } from "lucide-react";
 
 export default function CheckoutPage() {
@@ -257,9 +257,26 @@ export default function CheckoutPage() {
                       <div className="flex-1">
                         <h3 className="font-black uppercase text-lg leading-tight">{item.name}</h3>
 
+                        {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
+                        {item.description && (
+                          <details className="mt-2 group/details">
+                            <summary className="text-xs font-bold text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
+                              <span className="group-open/details:hidden flex items-center gap-1">
+                                + Lihat Deskripsi <ChevronDown size={14} />
+                              </span>
+                              <span className="hidden group-open/details:flex items-center gap-1">
+                                - Tutup Deskripsi <ChevronDown size={14} className="rotate-180" />
+                              </span>
+                            </summary>
+                            <div className="mt-2 bg-white border-2 border-black p-3 rounded-lg text-xs sm:text-sm font-medium text-gray-700 leading-relaxed whitespace-pre-wrap max-h-40 overflow-y-auto">
+                              {item.description}
+                            </div>
+                          </details>
+                        )}
+
                         {/* Target Data PPOB */}
                         {item.target_data && (
-                          <div className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-md bg-cyan-300 border-2 border-black text-black text-xs font-black uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
+                          <div className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-1 rounded-md bg-cyan-300 border-2 border-black text-black text-xs font-black uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
                             <Smartphone className="w-3.5 h-3.5" strokeWidth={3} />
                             Target: {item.target_data}
                           </div>

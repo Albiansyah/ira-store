@@ -1,6 +1,6 @@
 "use client";
 
-import { Tags, Mail, TriangleAlert, ShoppingCart, Zap, PackageOpen } from "lucide-react";
+import { Tags, Mail, TriangleAlert, ShoppingCart, Zap, PackageOpen, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { loadCategory } from "@/lib/publicCatalog";
 import type { ProductRow } from "@/lib/types";
@@ -162,9 +162,33 @@ export default function GmailProducts({ onBack }: GmailProductsProps) {
                   <h3 className="font-black text-lg text-black mb-1 line-clamp-2 min-h-[3.5rem] uppercase leading-tight">
                     {p.name}
                   </h3>
-                  <p className="text-xs font-bold text-gray-500 mb-4">
+                  <p className="text-xs font-bold text-gray-500 mb-2">
                     {p.unit_count} akun siap pakai
                   </p>
+
+                  {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
+                  <div className="flex-grow mb-4">
+                    <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-2">
+                      {p.description || "Tidak ada deskripsi."}
+                    </p>
+                    
+                    {/* Tombol Accordion (Hanya muncul jika deskripsi cukup panjang) */}
+                    {p.description && p.description.length > 60 && (
+                      <details className="group/details">
+                        <summary className="text-xs font-black uppercase text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
+                          <span className="group-open/details:hidden flex items-center gap-1">
+                            + Baca Selengkapnya <ChevronDown size={14} />
+                          </span>
+                          <span className="hidden group-open/details:flex items-center gap-1">
+                            - Tutup Deskripsi <ChevronDown size={14} className="rotate-180" />
+                          </span>
+                        </summary>
+                        <div className="mt-3 bg-[#f4f4f0] border-2 border-black p-3 rounded-lg text-xs sm:text-sm font-medium text-gray-700 leading-relaxed whitespace-pre-wrap animate-in slide-in-from-top-1 duration-200 max-h-48 overflow-y-auto">
+                          {p.description}
+                        </div>
+                      </details>
+                    )}
+                  </div>
 
                   {/* Harga */}
                   <div className="mb-4 pt-4 border-t-2 border-black border-dashed">

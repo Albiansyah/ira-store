@@ -205,11 +205,33 @@ export default function ProductsPage() {
             {product.name}
           </h4>
           
-          {product.description ? (
-            <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-4 flex-grow">{product.description}</p>
-          ) : (
-            <p className="text-sm font-medium text-gray-400 italic mb-4 flex-grow">Tidak ada deskripsi.</p>
-          )}
+          {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
+          <div className="flex-grow mb-4">
+            {product.description ? (
+              <>
+                <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-2">{product.description}</p>
+                
+                {/* Tombol Accordion (Hanya muncul jika deskripsi cukup panjang) */}
+                {product.description.length > 60 && (
+                  <details className="group/details">
+                    <summary className="text-xs font-black uppercase text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
+                      <span className="group-open/details:hidden flex items-center gap-1">
+                        + Baca Selengkapnya <ChevronDown size={14} />
+                      </span>
+                      <span className="hidden group-open/details:flex items-center gap-1">
+                        - Tutup Deskripsi <ChevronDown size={14} className="rotate-180" />
+                      </span>
+                    </summary>
+                    <div className="mt-3 bg-[#f4f4f0] border-2 border-black p-3 rounded-lg text-xs sm:text-sm font-medium text-gray-700 leading-relaxed whitespace-pre-wrap animate-in slide-in-from-top-1 duration-200 max-h-48 overflow-y-auto">
+                      {product.description}
+                    </div>
+                  </details>
+                )}
+              </>
+            ) : (
+              <p className="text-sm font-medium text-gray-400 italic">Tidak ada deskripsi.</p>
+            )}
+          </div>
 
           <div className="flex items-end justify-between mb-4 pt-4 border-t-2 border-black border-dashed mt-auto">
             <div className="flex flex-col">

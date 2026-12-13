@@ -7,12 +7,12 @@ import { ChevronDown, Cpu, ShoppingBag, UserRound, Menu, X, LayoutDashboard } fr
 import { useCart } from "@/context/CartContext";
 import { supabase } from "@/lib/supabaseClient";
 
+// 1. DIPANGKAS: Hanya menyisakan 4 menu prioritas
 const shortcuts = [
   ["/products?category=ai_subscription", "Langganan AI"],
   ["/products?category=ppob", "Pulsa & PPOB"],
-  ["/account/affiliate", "Program Mitra"], // DIUBAH: Mengarah ke dalam dashboard
+  ["/account/affiliate", "Program Mitra"],
   ["/#faq", "FAQ"],
-  ["/#tanya", "Hubungi Tim"],
 ];
 
 export default function Header() {
@@ -22,6 +22,9 @@ export default function Header() {
 
   const [isExploreOpen, setIsExploreOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
+  // 2. STATE BARU: Untuk kontrol dropdown "Jelajahi" di versi Mobile
+  const [isMobileExploreOpen, setIsMobileExploreOpen] = useState(false);
   
   // State untuk mendeteksi User
   const [user, setUser] = useState<any>(null);
@@ -33,6 +36,7 @@ export default function Header() {
   useEffect(() => {
     setIsExploreOpen(false);
     setIsMobileMenuOpen(false);
+    setIsMobileExploreOpen(false); // Reset saat pindah halaman
   }, [path]);
 
   // Efek untuk mendeteksi sesi login Supabase
@@ -49,7 +53,7 @@ export default function Header() {
     return () => subscription.unsubscribe();
   }, []);
 
-  // Efek untuk klik di luar dropdown
+  // Efek untuk klik di luar dropdown (Desktop)
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
@@ -104,17 +108,15 @@ export default function Header() {
           </div>
         )}
 
-        {/* AREA KANAN DESKTOP (Dinamis Berdasarkan Login) */}
+        {/* AREA KANAN DESKTOP */}
         <div className="hidden md:flex items-center gap-3">
           {loadingUser ? (
             <div className="w-32 h-10 bg-gray-200 border-2 border-black rounded-lg animate-pulse" />
           ) : user ? (
-            /* TAMPILAN JIKA SUDAH LOGIN */
             <Link href="/account" className="flex items-center gap-2 px-4 py-2.5 bg-green-300 border-2 border-black rounded-lg font-black uppercase text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-green-400 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all">
               <LayoutDashboard size={18} strokeWidth={2.5} /> <span>Dashboard</span>
             </Link>
           ) : (
-            /* TAMPILAN JIKA BELUM LOGIN */
             <Link href="/login" className="flex items-center gap-2 px-4 py-2.5 bg-white border-2 border-black rounded-lg font-bold text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all">
               <UserRound size={18} strokeWidth={2.5} /> <span>Masuk / Daftar</span>
             </Link>
@@ -134,33 +136,50 @@ export default function Header() {
 
       {/* MENU MOBILE */}
       {isMobileMenuOpen && (
-        <div className="md:hidden absolute top-20 left-0 w-full bg-[#f4f4f0] border-b-4 border-black shadow-lg p-4 animate-in slide-in-from-top-4 duration-200 z-40">
+        <div className="md:hidden absolute top-20 left-0 w-full bg-[#f4f4f0] border-b-4 border-black shadow-lg p-4 animate-in slide-in-from-top-4 duration-200 z-40 max-h-[calc(100vh-5rem)] overflow-y-auto">
           <nav className="flex flex-col gap-3">
             {!admin ? (
               <>
                 <Link href="/products" className="w-full px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] text-center active:translate-y-1">Katalog</Link>
                 <Link href="/status" className="w-full px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] text-center active:translate-y-1">Cek Transaksi</Link>
-                <div className="mt-2 border-2 border-black p-3 bg-cyan-100">
-                  <p className="font-black uppercase text-xs mb-2 text-gray-500">Jelajahi</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {shortcuts.map(([href, name]) => (
-                      <Link key={href} href={href} className="px-3 py-2 bg-white border-2 border-black font-bold text-xs uppercase text-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">{name}</Link>
-                    ))}
-                  </div>
+                
+                {/* 3. DROPDOWN MOBILE "JELAJAHI" YANG BARU */}
+                <div className="border-2 border-black bg-white shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]">
+                  <button 
+                    onClick={() => setIsMobileExploreOpen(!isMobileExploreOpen)} 
+                    className="w-full flex items-center justify-between px-4 py-3 font-black uppercase text-sm"
+                  >
+                    Jelajahi
+                    <ChevronDown size={18} className={`transition-transform duration-200 ${isMobileExploreOpen ? "rotate-180" : ""}`} />
+                  </button>
+                  
+                  {isMobileExploreOpen && (
+                    <div className="border-t-2 border-black bg-cyan-100 flex flex-col p-3 gap-2 animate-in slide-in-from-top-2 duration-200">
+                      {shortcuts.map(([href, name]) => (
+                        <Link 
+                          key={href} 
+                          href={href} 
+                          className="w-full px-3 py-2.5 bg-white border-2 border-black font-bold text-xs uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-y-0.5"
+                        >
+                          {name}
+                        </Link>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 
                 {/* TOMBOL AKUN MOBILE DINAMIS */}
                 <div className="flex gap-3 mt-4">
                   {user ? (
-                    <Link href="/account" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-green-300 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                    <Link href="/account" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-green-300 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 text-sm">
                       <LayoutDashboard size={18} /> Dashboard
                     </Link>
                   ) : (
-                    <Link href="/login" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                    <Link href="/login" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-white border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 text-sm">
                       <UserRound size={18} /> Masuk / Daftar
                     </Link>
                   )}
-                  <Link href="/checkout" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1">
+                  <Link href="/checkout" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 text-sm">
                     <ShoppingBag size={18} /> Cart ({totalItems})
                   </Link>
                 </div>
