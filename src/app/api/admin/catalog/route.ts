@@ -40,10 +40,12 @@ export async function POST(req: NextRequest) {
   const price = Number(input?.price);
   const units = Number(input?.units ?? 1);
   const discountPrice = input?.discountPrice ? Number(input.discountPrice) : null;
+  
+  // Validasi fileUrl dilonggarkan (bisa teks bebas)
   const fileUrl = typeof input?.fileUrl === "string" ? input.fileUrl.trim() : "";
+  
   const sku = typeof input?.sku === "string" ? input.sku.trim() : "";
 
-  // Field AI Baru
   const platform = typeof input?.platform === "string" ? input.platform.trim() : null;
   const duration = typeof input?.duration === "string" ? input.duration.trim() : null;
   const hasWarranty = input?.has_warranty === true;
@@ -53,31 +55,28 @@ export async function POST(req: NextRequest) {
   const apiKey = typeof input?.api_key === "string" ? input.api_key.trim() : null;
   const minMargin = input?.min_margin ? Number(input.min_margin) : null;
 
-  let validUrl = !fileUrl;
-  try { if (fileUrl) validUrl = ["https:", "http:"].includes(new URL(fileUrl).protocol); } catch {}
-  
+  // Cek panjang teks maksimal agar tidak error DB
   if (!name || name.length > 120 || description.length > 2000 || !Number.isSafeInteger(price) ||
       price < 1000 || price > 100000000 || !Number.isSafeInteger(units) || units < 1 || units > 10000 ||
       (discountPrice !== null && (!Number.isSafeInteger(discountPrice) || discountPrice < 1000 || discountPrice >= price)) ||
-      !isManagedProductType(input?.type) || !validUrl || fileUrl.length > 2048 || sku.length > 100) {
+      !isManagedProductType(input?.type) || fileUrl.length > 2048 || sku.length > 100) {
     return NextResponse.json({ error: "Periksa nama, harga, jumlah unit, diskon, dan tautan produk" }, { status: 400 });
   }
 
   const payload = {
     name, description, price, product_type: input.type, unit_count: units, is_active: input.active === true,
-    file_url: fileUrl || null,
+    file_url: fileUrl || null, // Simpan teks bebas atau null
     discount_price: discountPrice,
     discount_percentage: discountPrice === null ? null : Math.round((1 - discountPrice / price) * 100),
     ...(input.type === "ppob" ? { provider_sku: sku || null } : {}),
-    // Simpan data AI jika tipe produk adalah AI
     ...(input.type === "ai" || input.type === "ai_subscription" ? {
       platform,
-      duration,
+      duration: duration || null, // Boleh kosong
       has_warranty: hasWarranty,
       warranty_duration: hasWarranty ? warrantyDuration : null,
-      username: aiUsername,
-      password: aiPassword,
-      api_key: apiKey,
+      username: aiUsername || null, // Boleh kosong
+      password: aiPassword || null, // Boleh kosong
+      api_key: apiKey || null,
       min_margin: minMargin
     } : {})
   };

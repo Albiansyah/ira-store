@@ -22,7 +22,6 @@ type Product = {
   file_url: string | null;
   provider_sku?: string | null;
   is_active: boolean;
-  // Field tambahan untuk AI
   platform?: string | null;
   duration?: string | null;
   has_warranty?: boolean;
@@ -47,7 +46,6 @@ const PLATFORMS = [
   "OpenAI", "Claude", "Gemini", "DeepSeek", "GLM", "Muse", "MiniMax", "Kimi", "mt5"
 ];
 
-// Mapping logo platform populer (bisa diperluas)
 const PLATFORM_LOGOS: Record<string, string> = {
   openai: "https://upload.wikimedia.org/wikipedia/commons/4/4d/OpenAI_Logo.svg",
   claude: "https://upload.wikimedia.org/wikipedia/commons/8/8a/Claude_AI_logo.svg",
@@ -67,16 +65,13 @@ export default function ProductManager({ category, add = false, stock = false }:
   const [feedback, setFeedback] = useState("");
   const [formError, setFormError] = useState("");
 
-  // State AI
   const [aiType, setAiType] = useState<string>("ai_subscription");
   const [isTypeOpen, setIsTypeOpen] = useState(false);
   const typeDropdownRef = useRef<HTMLDivElement>(null);
 
-  // State Platform Custom Dropdown
   const [isPlatformOpen, setIsPlatformOpen] = useState(false);
   const platformDropdownRef = useRef<HTMLDivElement>(null);
 
-  // State form kondisional AI
   const [hasWarranty, setHasWarranty] = useState(false);
   const [platform, setPlatform] = useState("");
   const [duration, setDuration] = useState("");
@@ -99,7 +94,6 @@ export default function ProductManager({ category, add = false, stock = false }:
     return () => controller.abort();
   }, [category]);
 
-  // Close dropdown jika klik di luar
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (typeDropdownRef.current && !typeDropdownRef.current.contains(event.target as Node)) {
@@ -113,7 +107,6 @@ export default function ProductManager({ category, add = false, stock = false }:
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  // Inisialisasi state AI saat buka modal
   useEffect(() => {
     if (editor?.product) {
       setAiType(editor.product.product_type);
@@ -159,7 +152,6 @@ export default function ProductManager({ category, add = false, stock = false }:
       active: fields.get("active") === "on",
     };
 
-    // Tambahkan field AI jika category === "ai"
     if (category === "ai") {
       payload.platform = platform;
       payload.duration = duration;
@@ -245,7 +237,6 @@ export default function ProductManager({ category, add = false, stock = false }:
   const row = editor?.product;
   const visible = products.filter(product => product.name.toLowerCase().includes(search.trim().toLowerCase()));
 
-  // Helper: dapatkan logo platform
   const getPlatformLogo = (platformName: string) => {
     if (!platformName) return null;
     const key = platformName.toLowerCase().replace(/\s+/g, "");
@@ -254,7 +245,6 @@ export default function ProductManager({ category, add = false, stock = false }:
 
   return (
     <div className="space-y-6 w-full max-w-full overflow-hidden">
-      {/* ─── MAIN CARD ─── */}
       <div className="bg-white border-4 border-black rounded-2xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] overflow-hidden">
         <div className="p-4 sm:p-8 border-b-4 border-black bg-gray-50 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
           <div>
@@ -353,7 +343,6 @@ export default function ProductManager({ category, add = false, stock = false }:
         </div>
       </div>
 
-      {/* ─── EDIT/ADD MODAL ─── */}
       {editor && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white border-4 border-black rounded-3xl shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] w-full max-w-xl flex flex-col max-h-full sm:max-h-[90vh] animate-in zoom-in-95 duration-200 overflow-hidden">
@@ -368,7 +357,6 @@ export default function ProductManager({ category, add = false, stock = false }:
             </div>
 
             <form key={row?.id ?? "new"} className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 sm:space-y-5" onSubmit={save}>
-              {/* CUSTOM DROPDOWN JENIS AI */}
               {category === "ai" && (
                 <div className="relative z-50" ref={typeDropdownRef}>
                   <label className={label}>Jenis AI</label>
@@ -432,12 +420,8 @@ export default function ProductManager({ category, add = false, stock = false }:
                 )}
               </div>
 
-              {/* ═══════════════════════════════════════════════════════════ */}
-              {/* FIELD KHUSUS AI                                            */}
-              {/* ═══════════════════════════════════════════════════════════ */}
               {category === "ai" && (
                 <>
-                  {/* Platform Custom Dropdown */}
                   <div className="relative z-40" ref={platformDropdownRef}>
                     <label className={label}>
                       <Globe className="inline w-4 h-4 mr-1" /> Platform
@@ -482,7 +466,6 @@ export default function ProductManager({ category, add = false, stock = false }:
                             {platform === p && <Check className="w-4 h-4" strokeWidth={3} />}
                           </button>
                         ))}
-                        {/* Fallback jika user mengetik platform kustom yang tidak ada di list */}
                         {PLATFORMS.filter(p => p.toLowerCase().includes(platform.toLowerCase())).length === 0 && platform.trim() !== "" && (
                           <button
                             type="button"
@@ -496,22 +479,21 @@ export default function ProductManager({ category, add = false, stock = false }:
                     )}
                   </div>
 
-                  {/* Durasi */}
+                  {/* DURASI / MASA AKTIF */}
                   <div>
                     <label className={label}>
-                      <Clock className="inline w-4 h-4 mr-1" /> Durasi / Masa Aktif
+                      <Clock className="inline w-4 h-4 mr-1" /> Durasi / Masa Aktif <span className="text-gray-500 font-bold">(Opsional)</span>
                     </label>
                     <input
                       name="duration"
                       value={duration}
                       onChange={e => setDuration(e.target.value)}
-                      placeholder="Contoh: 7 hari, 30 hari, 1 bulan, 3 bulan, 1 tahun"
+                      placeholder="Kosongkan jika Unlimited"
                       className={inputClass}
                     />
-                    <p className="text-[10px] font-bold text-gray-500 mt-1">Bebas diisi, bukan dropdown.</p>
+                    <p className="text-[10px] font-bold text-gray-500 mt-1">Isi dengan format bebas (misal: 30 hari, 1 bulan). Kosongkan jika produk bersifat selamanya/unlimited.</p>
                   </div>
 
-                  {/* Field khusus PRODUK AI (akun siap pakai) */}
                   {aiType === "ai" && (
                     <>
                       <div className="bg-blue-50 border-2 border-black rounded-xl p-3 sm:p-4">
@@ -567,16 +549,17 @@ export default function ProductManager({ category, add = false, stock = false }:
                             className={inputClass}
                           />
                         </div>
+                        {/* PASSWORD OPSIONAL */}
                         <div>
                           <label className={label}>
-                            <Key className="inline w-4 h-4 mr-1" /> Password
+                            <Key className="inline w-4 h-4 mr-1" /> Password <span className="text-gray-500 font-bold">(Opsional)</span>
                           </label>
                           <input
                             name="password"
-                            type="password"
+                            type="text"
                             value={password}
                             onChange={e => setPassword(e.target.value)}
-                            placeholder="Password akun AI"
+                            placeholder="Kosongkan jika tidak ada"
                             className={inputClass}
                           />
                         </div>
@@ -584,7 +567,6 @@ export default function ProductManager({ category, add = false, stock = false }:
                     </>
                   )}
 
-                  {/* Field khusus LANGGANAN AI (API key/token) */}
                   {aiType === "ai_subscription" && (
                     <>
                       <div className="bg-purple-50 border-2 border-black rounded-xl p-3 sm:p-4">
@@ -613,21 +595,27 @@ export default function ProductManager({ category, add = false, stock = false }:
                           min={0}
                           value={minMargin}
                           onChange={e => setMinMargin(e.target.value)}
-                          placeholder="Contoh: 5000 (keuntungan minimal per penjualan)"
+                          placeholder="Opsional"
                           className={inputClass}
                         />
-                        <p className="text-[10px] font-bold text-gray-500 mt-1">
-                          Keuntungan minimal yang ingin kamu dapatkan dari harga jual.
-                        </p>
                       </div>
                     </>
                   )}
                 </>
               )}
 
+              {/* TAUTAN PENGIRIMAN BEBAS TEKS */}
               <div>
-                <label className={label}>Tautan Pengiriman (Opsional)</label>
-                <input name="fileUrl" type="url" maxLength={2048} required={category === "ebook"} defaultValue={row?.file_url ?? ""} className={inputClass} placeholder="https://..." />
+                <label className={label}>Tautan / Teks Pengiriman <span className="text-gray-500 font-bold">(Opsional)</span></label>
+                <input 
+                  name="fileUrl" 
+                  type="text" 
+                  maxLength={2048} 
+                  required={category === "ebook"} 
+                  defaultValue={row?.file_url ?? ""} 
+                  className={inputClass} 
+                  placeholder="Bisa isi link (https://...) atau teks bebas (misal: Hubungi admin untuk akun)" 
+                />
               </div>
 
               <div className="bg-[#f4f4f0] border-2 border-black rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
@@ -664,7 +652,6 @@ export default function ProductManager({ category, add = false, stock = false }:
         </div>
       )}
 
-      {/* ─── DELETE CONFIRMATION MODAL ─── */}
       {deleting && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[9999] flex items-center justify-center p-4">
           <div className="bg-white border-4 border-black rounded-3xl shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] w-full max-w-sm flex flex-col animate-in zoom-in-95 duration-200 p-5 sm:p-6 text-center">
