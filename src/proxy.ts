@@ -4,25 +4,27 @@ import { adminCookie, hasAdminSession } from "@/lib/adminSession";
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // ─── 1. PROTEKSI ADMIN (Logika Asli Lo) ───
-  if (pathname.startsWith("/admin/dashboard") || pathname.startsWith("/admin/orders")) {
+  // ─── 1. CEK JIKA INI RUTE ADMIN ───
+  if (pathname.startsWith("/admin")) {
+    // Validasi Cookie Admin
     if (!hasAdminSession(req.cookies.get(adminCookie)?.value)) {
-      return NextResponse.redirect(new URL("/account", req.url));
+      return NextResponse.redirect(new URL("/login", req.url)); // Tendang ke login
     }
-    return NextResponse.next(); // Loloskan admin jika sesi valid
+    return NextResponse.next(); // Loloskan Admin
   }
 
-  // ─── 2. JALUR YANG SELALU DIIZINKAN SAAT MAINTENANCE ───
+  // ─── 2. DAFTAR PUTIH (SELALU DIIZINKAN) ───
+  // File statis, API internal, Halaman Maintenance, Halaman Login, dan Webhook Payment
   if (
     pathname.startsWith('/_next') ||
     pathname.includes('.') || 
     pathname === '/maintenance' ||
-    pathname.startsWith('/api/admin') ||
     pathname === '/login' ||
-    pathname === '/api/maintenance' ||
-    pathname.startsWith('/api/webhooks') ||     // Biarkan BorderPay/Digiflazz masuk
-    pathname.startsWith('/api/orders/create') || // Biarkan order masuk
-    pathname.startsWith('/api/payments')         // Biarkan cek pembayaran
+    pathname.startsWith('/api/admin') ||
+    pathname.startsWith('/api/maintenance') ||
+    pathname.startsWith('/api/webhooks') ||     
+    pathname.startsWith('/api/orders/create') || 
+    pathname.startsWith('/api/payments')         
   ) {
     return NextResponse.next();
   }
@@ -34,7 +36,6 @@ export async function proxy(req: NextRequest) {
 
     if (!supabaseUrl || !supabaseKey) return NextResponse.next();
 
-    // Query langsung ke REST API Supabase
     const res = await fetch(`${supabaseUrl}/rest/v1/app_settings?key=eq.maintenance_mode&select=value`, {
       headers: {
         apikey: supabaseKey,
@@ -45,27 +46,19 @@ export async function proxy(req: NextRequest) {
 
     const data = await res.json();
 
-    // Jika Maintenance ON, tendang semua user ke /maintenance
+    // Jika Maintenance ON, blokir User Biasa & Mitra
     if (data && data.length > 0 && data[0].value === true) {
       return NextResponse.redirect(new URL('/maintenance', req.url));
     }
   } catch (err) {
     console.error('Gagal mengecek status maintenance:', err);
-    // Jika error (misal Supabase down), biarkan web jalan normal agar tidak mati total
   }
 
   return NextResponse.next();
 }
 
-// ─── 4. MATCHER DIPERLUAS ───
 export const config = {
   matcher: [
-    /*
-     * Match semua request path KECUALI:
-     * - _next/static (file statis)
-     * - _next/image (optimasi gambar)
-     * - favicon.ico (ikon web)
-     */
     '/((?!_next/static|_next/image|favicon.ico).*)',
   ],
 };
