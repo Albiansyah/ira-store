@@ -175,7 +175,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Gagal menyimpan item order: " + itemsErr.message }, { status: 500 });
     }
 
-    // ─── PERBAIKAN FATAL: PROTEKSI BORDERPAY TIMEOUT ───
+    // ─── PERBAIKAN FATAL: PROTEKSI BORDERPAY TIMEOUT & ERROR RAMAH ───
     let paymentUrl;
     try {
       paymentUrl = await createPayment(orderId, grandTotal);
@@ -185,12 +185,18 @@ export async function POST(req: Request) {
       // 1. Batalkan order agar tidak menggantung di status pending
       await supabase.from("orders").update({ status: "cancelled" }).eq("id", orderId);
       
-      // 2. Kembalikan pesan error ke Frontend
+      // 2. Cek apakah errornya karena timeout atau error lainnya
+      let errorMessage = "Gagal memproses pembayaran. Silakan coba lagi nanti.";
+      
+      if (payErr.name === 'TimeoutError' || payErr.message?.includes('timeout')) {
+        errorMessage = "Maaf, sistem pembayaran kami sedang sibuk atau gangguan. Silakan coba beberapa saat lagi.";
+      } else if (payErr.message) {
+        errorMessage = payErr.message; // Tampilkan pesan asli jika bukan timeout
+      }
+
+      // 3. Kembalikan pesan error yang ramah ke Frontend
       return NextResponse.json(
-        { 
-          success: false, 
-          error: payErr.message || "Gagal terhubung ke Payment Gateway. Coba lagi nanti." 
-        }, 
+        { success: false, error: errorMessage }, 
         { status: 502 } // 502 Bad Gateway
       );
     }
