@@ -19,16 +19,17 @@ async function payment(path = "", body?: object) {
     },
     body: body ? JSON.stringify(body) : undefined,
     cache: "no-store",
-    signal: AbortSignal.timeout(10000), // 10 detik (batas aman Vercel Hobby)
+    // Timeout 10 detik. Jika BorderPay lewat dari ini, akan throw TimeoutError
+    signal: AbortSignal.timeout(10000), 
   });
 
-  // Tangkap JSON response untuk melihat error asli
+  // Tangkap JSON response untuk melihat error asli dari BorderPay
   const json = await res.json().catch(() => null);
 
   if (!body && res.status === 404) return null;
   
   if (!res.ok) {
-    // TAMPILKAN ERROR ASLI DARI BORDERPAY
+    // TAMPILKAN ERROR ASLI DARI BORDERPAY DI LOG VERCEL
     const errorMsg = json?.message || json?.error || `HTTP ${res.status}`;
     console.error(`[BorderPay API Error] Status: ${res.status}, Message: ${errorMsg}`, json);
     throw new Error(`BorderPay Error: ${errorMsg}`);
