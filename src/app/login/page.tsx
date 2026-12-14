@@ -41,16 +41,21 @@ export default function LoginPage() {
 
       // 2. JIKA BUKAN ADMIN ATAU SEDANG SIGNUP, LOGIN VIA SUPABASE (USER)
       const credentials = { email: identity, password };
-      const { error } = signup
+      
+      // PERBAIKAN: Tangkap juga nilai 'data' dari Supabase
+      const { data, error } = signup
         ? await supabase.auth.signUp(credentials)
         : await supabase.auth.signInWithPassword(credentials);
         
       if (error) {
-        setFeedback(signup ? "Pendaftaran gagal. Cek email." : "Email/Username atau password salah.");
+        setFeedback(signup ? "Pendaftaran gagal. Cek email atau coba lagi." : "Email/Username atau password salah.");
+      } else if (data.session) {
+        // PERBAIKAN: Jika ada session (berarti login sukses / signup tanpa confirm email)
+        // Langsung arahkan ke dashboard
+        router.replace("/account");
       } else if (signup) {
-        setFeedback("Cek email kamu untuk konfirmasi pendaftaran (jika diaktifkan).");
-      } else {
-        router.replace("/account"); // Redirect ke Dashboard User
+        // Fallback: Jika session kosong (karena confirm email menyala kembali)
+        setFeedback("Pendaftaran berhasil. Silakan cek email kamu untuk konfirmasi.");
       }
     } catch {
       setFeedback("Terjadi kesalahan sistem.");
