@@ -1,5 +1,6 @@
 "use client";
 
+import SmmBulkPricing from "./SmmBulkPricing";
 import { useEffect, useState, type FormEvent } from "react";
 import { smmCostPerThousand, smmDomains, smmPricePerThousand, type SmmPricing, type SmmSettings } from "@/lib/smmPricing";
 
@@ -104,6 +105,7 @@ export default function SmmManager() {
         {balanceCurrency || market ? <p className="text-sm">Mata uang panel: <strong>{balanceCurrency || market?.currency}</strong></p> : null}
       </div>
       {feedback && <p role="status" className="rounded-lg bg-cyan-100 p-3 font-bold">{feedback}</p>}
+      <SmmBulkPricing onApplied={() => { setEditing(null); setRefresh(value => value + 1); }} />
       {editing && (
         <form onSubmit={saveProduct} key={editing.id} className="grid gap-3 sm:grid-cols-2 rounded-xl border-2 border-black bg-cyan-50 p-4">
           <label className="font-bold">Nama layanan

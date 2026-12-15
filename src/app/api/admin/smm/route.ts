@@ -33,6 +33,29 @@ export async function POST(req: NextRequest) {
   const db = getSupabaseAdmin();
   try {
     if (body?.action === "sync") return NextResponse.json(await syncSmmCatalog());
+    if (body?.action === "bulkPreview" || body?.action === "bulkApply") {
+      const apply = body.action === "bulkApply";
+      if (typeof body.platform !== "string" || typeof body.search !== "string" ||
+          typeof body.draftsOnly !== "boolean" || !["fixed", "markup"].includes(body.mode) ||
+          !Number.isSafeInteger(body.value) ||
+          (apply && (typeof body.preview !== "string" || !/^[a-f0-9]{32}$/.test(body.preview)))) {
+        return fail("Periksa filter dan nilai harga massal");
+      }
+      const { data, error } = await db.rpc("bulk_smm_pricing", {
+        platform_key: body.platform,
+        search_text: body.search,
+        drafts_only: body.draftsOnly,
+        pricing_mode: body.mode,
+        pricing_value: body.value,
+        expected_preview: apply ? body.preview : null,
+      });
+      if (error?.code === "22023") return fail("Periksa filter dan nilai harga massal");
+      if (error?.code === "PGRST202") return fail("Terapkan migrasi harga massal SMM terlebih dahulu.", 503);
+      if (error || !data) return fail("Perubahan harga massal belum bisa diproses.", 503);
+      if (data.error === "rate_required") return fail("Simpan kurs panel terlebih dahulu.", 409);
+      if (data.error === "preview_changed") return fail("Data katalog berubah. Buat pratinjau baru sebelum menyimpan.", 409);
+      return NextResponse.json(data, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (body?.action === "settings") {
       const { currency } = await getSmmBalance();
       const rate = currency === "IDR" ? 1 : Number(body.rupiah_rate);

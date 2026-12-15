@@ -64,6 +64,8 @@ Produksi menggunakan `https://www.irastore.web.id`. Jalankan perubahan database 
 
 ### IndoSMM
 
+**Harga massal** tersedia setelah migrasi `202612150005_smm_bulk_pricing.sql` diterapkan. Di **Admin → SMM → Layanan & harga → Atur Harga Massal**, pilih platform dan kata kunci opsional. Buat pratinjau sebelum menerapkan harga tetap atau markup ke layanan yang cocok di semua halaman. Pilihan **Hanya layanan draf** aktif secara default. Penerapan harga tidak mengubah status publikasi.
+
 1. Terapkan migrasi `202612150004_indosmm.sql` setelah migrasi checkout sebelumnya. Masukkan API key akun IndoSMM sebagai `INDOSMM_API_KEY` di environment server.
 2. Buka **Admin ? SMM ? Layanan & harga**. Sinkronkan layanan, simpan kurs sesuai mata uang akun penyedia, lalu pilih platform tujuan dan atur harga jual. Untuk IDR kursnya 1. Untuk USD admin mengisi kurs Rp/USD. Admin dapat memilih harga tetap per 1.000 unit atau markup persentase atas modal. Contoh Rp10.000 modal per 1.000 dengan markup 20% menghasilkan Rp12.000 per 1.000. Pesanan 250 unit menjadi Rp3.000.
 3. Aktifkan layanan terpilih setelah sesuaikan harga, domain tujuan, dan batas jumlah. Sinkronisasi menyimpan layanan baru sebagai draf dan mempertahankan pengaturan jual. Versi ini mendukung layanan **Default** dengan tautan dan jumlah. Harga dan saldo dinilai kembali sebelum penerbitan tagihan dan sebelum order dikirim.
