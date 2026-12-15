@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminCookie, hasAdminSession } from "@/lib/adminSession";
+import { parseTargetPolicy } from "@/lib/digitalTargets";
 import { isManagedProductType } from "@/lib/productCategories";
 import { getSupabaseAdmin } from "@/lib/supabaseServerClient";
 
@@ -45,6 +46,14 @@ export async function POST(req: NextRequest) {
   const fileUrl = typeof input?.fileUrl === "string" ? input.fileUrl.trim() : "";
   
   const sku = typeof input?.sku === "string" ? input.sku.trim() : "";
+  if (input?.type === "smm") return NextResponse.json({ error: "Kelola layanan ini dari halaman IndoSMM" }, { status: 400 });
+  const digital = input?.type === "ppob";
+  const policy = digital && input.targetKind ? parseTargetPolicy({
+    kind: input.targetKind,
+    format: input.targetKind === "mlbb" ? input.targetFormat : "plain",
+    prefixes: typeof input.targetPrefixes === "string" ? input.targetPrefixes.split(",").map((prefix: string) => prefix.trim()).filter(Boolean) : [],
+    max_cost: Number(input.providerMaxCost),
+  }) : null;
 
   const platform = typeof input?.platform === "string" ? input.platform.trim() : null;
   const duration = typeof input?.duration === "string" ? input.duration.trim() : null;
@@ -63,12 +72,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Periksa nama, harga, jumlah unit, diskon, dan tautan produk" }, { status: 400 });
   }
 
+  if (digital && ((input.targetKind && !policy) ||
+      (input.active === true && (!policy || !sku || policy.max_cost > (discountPrice ?? price))))) {
+    return NextResponse.json({ error: "Periksa aturan tujuan, SKU, dan batas biaya Digiflazz. Batas biaya tidak boleh melebihi harga jual." }, { status: 400 });
+  }
+
   const payload = {
     name, description, price, product_type: input.type, unit_count: units, is_active: input.active === true,
     file_url: fileUrl || null, // Simpan teks bebas atau null
     discount_price: discountPrice,
     discount_percentage: discountPrice === null ? null : Math.round((1 - discountPrice / price) * 100),
-    ...(input.type === "ppob" ? { provider_sku: sku || null } : {}),
+    ...(digital ? { provider_sku: sku || null, digiflazz_policy: policy } : {}),
     ...(input.type === "ai" || input.type === "ai_subscription" ? {
       platform,
       duration: duration || null, // Boleh kosong
@@ -81,7 +95,16 @@ export async function POST(req: NextRequest) {
     } : {})
   };
 
-  const product = getSupabaseAdmin().from("products");
+  const db = getSupabaseAdmin();
+  if (digital && input.id) {
+    const { data: original, error } = await db.from("products").select("provider_sku")
+      .eq("id", input.id).eq("product_type", "ppob").maybeSingle();
+    if (error || !original) return NextResponse.json({ error: "SKU asal tidak ditemukan" }, { status: 404 });
+    if (original.provider_sku && original.provider_sku !== sku) {
+      return NextResponse.json({ error: "SKU Digiflazz yang sudah tersimpan tidak dapat diganti. Buat produk terpisah untuk SKU baru." }, { status: 409 });
+    }
+  }
+  const product = db.from("products");
   let query = input.id ? product.update(payload).eq("id", input.id) : product.insert(payload);
   if (input.id) query = input.type === "ai" || input.type === "ai_subscription"
     ? query.in("product_type", ["ai", "ai_subscription"])

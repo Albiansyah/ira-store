@@ -4,7 +4,7 @@ import { affiliateAccount } from "@/lib/accountIdentity";
 export async function GET(req: Request) {
   try {
     const account = await affiliateAccount(req);
-    if (!account) return NextResponse.json({ error: "Masuk dengan email terverifikasi" }, { status: 401 });
+    if (!account) return NextResponse.json({ error: "Masuk untuk melanjutkan" }, { status: 401 });
     const { db, affiliate } = account;
     if (!affiliate) return NextResponse.json({ error: "Akun mitra belum terdaftar" }, { status: 404 });
     if (affiliate.status !== "active") return NextResponse.json({ error: "Akun mitra belum aktif", suspended: affiliate.status === "suspended" }, { status: 403 });

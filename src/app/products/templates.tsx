@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { loadCategory } from "@/lib/publicCatalog";
 import type { ProductRow } from "@/lib/types";
-import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 import {
   LayoutTemplate,
@@ -24,7 +23,6 @@ export default function TemplateProducts({ onBack }: TemplateProductsProps) {
   const [loading, setLoading] = useState(true);
 
   const { addToCart, buyNow: buyNowContext } = useCart();
-  const router = useRouter();
 
   useEffect(() => {
     async function loadProducts() {
@@ -43,9 +41,7 @@ export default function TemplateProducts({ onBack }: TemplateProductsProps) {
 
   function handleBuyNow(product: ProductRow) {
     const success = buyNowContext(product);
-    if (success) {
-      setTimeout(() => router.push("/checkout"), 100);
-    }
+    if (!success) alert("Produk belum bisa ditambahkan. Periksa stoknya.");
   }
 
   return (

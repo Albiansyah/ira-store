@@ -5,7 +5,7 @@ import { affiliateAccount, affiliateProfile } from "@/lib/accountIdentity";
 export async function POST(req: Request) {
   try {
     const account = await affiliateAccount(req);
-    if (!account) return NextResponse.json({ error: "Masuk dengan email terverifikasi" }, { status: 401 });
+    if (!account) return NextResponse.json({ error: "Masuk untuk melanjutkan" }, { status: 401 });
     if (account.affiliate) {
       if (account.affiliate.status !== "active") return NextResponse.json({ error: "Akun mitra belum aktif" }, { status: 403 });
       return NextResponse.json({ success: true, affiliate: account.affiliate });
@@ -19,10 +19,10 @@ export async function POST(req: Request) {
     }
 
     const { data, error } = await account.db.from("affiliates").insert({
-      name, email: account.email, whatsapp, referral_code: randomBytes(6).toString("hex").toUpperCase(),
+      name, user_id: account.userId, email: account.email, whatsapp, referral_code: randomBytes(6).toString("hex").toUpperCase(),
       balance: 0, total_earned: 0, total_orders: 0, status: "active",
     }).select(affiliateProfile).single();
-    if (error) return NextResponse.json({ error: "Pendaftaran mitra belum tersimpan" }, { status: 409 });
+    if (error) return NextResponse.json({ error: "Pendaftaran mitra belum tersimpan. Jika sudah menjadi mitra, hubungi bantuan untuk menghubungkan akun lama." }, { status: 409 });
     return NextResponse.json({ success: true, affiliate: data }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "Akun mitra belum bisa diproses" }, { status: 503 });

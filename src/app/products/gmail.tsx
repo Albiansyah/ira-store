@@ -1,10 +1,8 @@
 "use client";
 
 import { Tags, Mail, TriangleAlert, ShoppingCart, Zap, PackageOpen, ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
-import { loadCategory } from "@/lib/publicCatalog";
+import { toProductRow } from "@/lib/publicCatalog";
 import type { ProductRow } from "@/lib/types";
-import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 
 interface GmailProductsProps {
@@ -12,31 +10,11 @@ interface GmailProductsProps {
 }
 
 export default function GmailProducts({ onBack }: GmailProductsProps) {
-  const [products, setProducts] = useState<ProductRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const { cart, addToCart, buyNow: buyNowContext, stockAvailable } = useCart();
-  const router = useRouter();
-
-  // Load products dari Supabase
-  useEffect(() => {
-    async function loadProducts() {
-      setLoading(true);
-      setError(null);
-
-      const { data, error } = await loadCategory("gmail", "unit_count");
-
-      if (error) {
-        console.error("Load products error:", error);
-        setError("Gagal mengambil data produk");
-      } else {
-        setProducts(data);
-      }
-      setLoading(false);
-    }
-    loadProducts();
-  }, []);
+  const { cart, addToCart, buyNow: buyNowContext, stockAvailable, catalog, catalogError } = useCart();
+  const products = (catalog ?? []).filter(product => product.productType === "gmail")
+    .map(product => toProductRow(product)).sort((left, right) => left.unit_count - right.unit_count);
+  const loading = catalog === null && !catalogError;
+  const error = catalogError && catalog === null ? "Gagal mengambil data produk" : null;
 
   // Handler untuk menambah ke keranjang
   function handleAddToCart(product: ProductRow) {
@@ -49,13 +27,7 @@ export default function GmailProducts({ onBack }: GmailProductsProps) {
   // Handler untuk beli sekarang
   function handleBuyNow(product: ProductRow) {
     const success = buyNowContext(product);
-    if (success) {
-      setTimeout(() => {
-        router.push("/checkout");
-      }, 100);
-    } else {
-      alert("Stok akun tidak cukup untuk paket ini.");
-    }
+    if (!success) alert("Produk belum bisa ditambahkan. Periksa stoknya.");
   }
 
   return (

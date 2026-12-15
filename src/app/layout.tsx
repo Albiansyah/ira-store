@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { Analytics } from "@vercel/analytics/react";
 import { CartProvider } from "@/context/CartContext";
 import { SupportBubble } from "@/components/StoreSupport";
+import CartPanel from "@/components/CartPanel";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import AffiliateTracker from "@/components/AffiliateTracker";
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <div className="ist-content">{children}</div>
           <Footer />
           <SupportBubble />
+          <CartPanel />
         </CartProvider>
         <Analytics />
       </body>

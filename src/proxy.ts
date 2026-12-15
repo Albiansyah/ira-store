@@ -22,9 +22,9 @@ export async function proxy(req: NextRequest) {
     pathname === '/login' ||
     pathname.startsWith('/api/admin') ||
     pathname.startsWith('/api/maintenance') ||
-    pathname.startsWith('/api/webhooks') ||     
+    (pathname === '/api/webhook/digiflazz' || pathname.startsWith('/api/webhooks')) ||
     pathname.startsWith('/api/orders/create') || 
-    pathname.startsWith('/api/payments')         
+    pathname.startsWith('/api/payments') || (pathname === '/api/cron/digiflazz' || pathname === '/api/cron/smm')
   ) {
     return NextResponse.next();
   }

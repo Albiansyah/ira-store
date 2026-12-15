@@ -1,10 +1,16 @@
 import { mode, verifyPayment } from "./borderpay";
 import { getSupabaseAdmin } from "./supabaseServerClient";
-import { topup } from "./digiflazz"; // Import fungsi topup dari helper Digiflazz
+import { submitOrCheckDigiflazz } from "./digiflazzDelivery";
+import { runSmmJobs } from "./smmDelivery";
+import { canBuyOffer } from "./digiflazzCatalog";
 
 export async function reconcilePayment(orderId: string) {
   const amount = await verifyPayment(orderId);
-  return amount !== null && fulfillVerifiedPayment(orderId, amount, `borderpay:${mode()}`);
+  if (amount === null) return false;
+  if (!await fulfillVerifiedPayment(orderId, amount, `borderpay:${mode()}`)) {
+    throw new Error("Verified BorderPay payment does not match the order");
+  }
+  return true;
 }
 
 export async function fulfillVerifiedPayment(orderId: string, amount: number, marker: string | null) {
@@ -14,7 +20,7 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
   });
   
   if (error) throw error;
-  if (preparation === "complete") return true;
+  if (preparation === "complete" || preparation === "stock_pending") return true;
   if (preparation !== "ready") return false;
 
   const now = new Date().toISOString();
@@ -23,7 +29,7 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
   const { data: order, error: claimError } = await db.from("orders")
     .update({ delivery_claimed_at: now }).eq("id", orderId).eq("status", "paid")
     .or(`delivery_claimed_at.is.null,delivery_claimed_at.lt.${stale}`)
-    .select("id").maybeSingle();
+    .select("id, created_at").maybeSingle();
     
   if (claimError) throw claimError;
   if (!order) {
@@ -40,12 +46,13 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
     return true;
   }
 
-  let deliverySaved = false;
   try {
     const { data: items, error: itemError } = await db.from("order_items")
       .select(`
-        id, quantity, effective_unit_count, target_data,
-        products!inner(name, product_type, file_url, username, password, api_key, provider_sku)
+        id, quantity, effective_unit_count, target_data, unit_price,
+        provider_order_id, provider_status, provider_review, provider_sku_snapshot,
+        provider_testing, provider_policy_snapshot,
+        products!inner(name, product_type, file_url, username, password, api_key, provider_sku, provider_catalog, provider_checked_at)
       `)
       .eq("order_id", orderId);
       
@@ -57,10 +64,13 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
       
     if (deliveryError) throw deliveryError;
     
-    if (priorDeliveries && priorDeliveries.length > 0) {
-      deliverySaved = true;
-      return await completeDelivery();
-    }
+    const hasDeliveries = Boolean(priorDeliveries?.length);
+
+    const smmItems = items.filter(item => {
+      const product = Array.isArray(item.products) ? item.products[0] : item.products;
+      return product.product_type === "smm";
+    });
+    const smmJobs = smmItems.length ? await runSmmJobs(orderId) : [];
 
     const deliveriesToInsert: any[] = [];
 
@@ -68,44 +78,41 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
       const product = Array.isArray(item.products) ? item.products[0] : item.products;
 
       // ─── A. PRODUK PPOB (DIGIFLAZZ) ───
-      if (product.product_type === "ppob") {
-        if (!product.provider_sku) throw new Error(`SKU Digiflazz untuk ${product.name} belum diatur.`);
-        if (!item.target_data) throw new Error(`Nomor tujuan untuk ${product.name} kosong.`);
-
-        const refId = `INV-${Date.now()}-${item.id.slice(0, 8)}`; // Ref ID Unik
-        let textContent = "Sedang diproses oleh penyedia...";
-
-        try {
-          // Panggil Digiflazz
-          const result = await topup({
-            sku: product.provider_sku,
-            customerNo: item.target_data,
-            refId: refId,
-          });
-
-          // Simpan status ke order_items
-          await db.from("order_items").update({
-            provider_order_id: refId,
-            provider_status: result.status,
-          }).eq("id", item.id);
-
-          if (result.status === "Sukses") {
-            textContent = `Transaksi Sukses. SN: ${result.sn || "-"}\nPesan: ${result.message}`;
-          } else if (result.status === "Gagal") {
-            textContent = `Transaksi Gagal. Pesan: ${result.message}. Silakan hubungi admin.`;
-          } else {
-            textContent = `Transaksi Pending. Sedang menunggu respon penyedia.`;
-          }
-        } catch (err: any) {
-          console.error("Digiflazz Error:", err.message);
-          textContent = `Gagal terhubung ke penyedia: ${err.message}`;
-          await db.from("order_items").update({ provider_status: "failed" }).eq("id", item.id);
+      if (product.product_type === "smm") {
+        const job = smmJobs.find(row => row.order_item_id === item.id);
+        deliveriesToInsert.push({
+          order_item_id: item.id, delivery_type: "text",
+          text_content: job?.message ?? "Pesanan SMM sedang menunggu pengiriman.",
+        });
+      } else if (item.provider_sku_snapshot || item.provider_order_id || product.product_type === "ppob") {
+        if (!item.provider_sku_snapshot) {
+          const { error } = await db.from("order_items").update({
+            provider_review: "legacy_destination",
+            provider_message: "Tujuan pesanan lama perlu diperiksa tim bantuan.",
+          }).eq("id", item.id).is("provider_review", null);
+          if (error) throw error;
+        } else if (!item.provider_order_id && Date.parse(order.created_at) < Date.now() - 24 * 60 * 60_000) {
+          const { error } = await db.from("order_items").update({
+            provider_review: "unsent_order_expired",
+            provider_message: "Pesanan memerlukan pemeriksaan tim bantuan sebelum dikirim.",
+          }).eq("id", item.id).is("provider_order_id", null).is("provider_review", null);
+          if (error) throw error;
+        } else if (item.provider_order_id ||
+            (item.provider_sku_snapshot === product.provider_sku &&
+             canBuyOffer({ ...product, digiflazz_policy: item.provider_policy_snapshot }, Number(item.unit_price)))) {
+          await submitOrCheckDigiflazz(item.id, item.provider_testing === true);
+        } else {
+          // No provider request was made. Wait for the SKU to become available.
+          const { error } = await db.from("order_items").update({
+            provider_next_check_at: new Date(Date.now() + 5 * 60_000).toISOString(),
+            provider_message: "Pembayaran diterima. Produk sedang tidak tersedia di penyedia.",
+          }).eq("id", item.id).is("provider_order_id", null);
+          if (error) throw error;
         }
-
         deliveriesToInsert.push({
           order_item_id: item.id,
-          delivery_type: 'text',
-          text_content: textContent
+          delivery_type: "text",
+          text_content: "Pesanan sedang diproses oleh penyedia.",
         });
       }
       // ─── B. PRODUK GMAIL / AI STOK AKUN ───
@@ -147,7 +154,7 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
       }
       
       // ─── E. PRODUK FILE (EBOOK/TEMPLATE) ───
-      if (product.file_url) {
+      if (product.file_url && !["ppob", "smm"].includes(product.product_type) && !item.provider_sku_snapshot) {
         deliveriesToInsert.push({
           order_item_id: item.id,
           delivery_type: 'file',
@@ -164,17 +171,50 @@ export async function fulfillVerifiedPayment(orderId: string, amount: number, ma
       }
     }
 
-    const { error: insertError } = await db.from("order_deliveries").insert(deliveriesToInsert);
-    if (insertError) throw insertError;
-
-    deliverySaved = true;
-    return await completeDelivery();
-
-  } catch (error) {
-    if (!deliverySaved) {
-      await db.from("orders").update({ delivery_claimed_at: null })
-        .eq("id", orderId).eq("delivery_claimed_at", now);
+    if (!hasDeliveries) {
+      const { error: insertError } = await db.from("order_deliveries").insert(deliveriesToInsert);
+      if (insertError) throw insertError;
     }
+
+    const { data: providers, error: providerError } = await db.from("order_items")
+      .select("id, provider_status, provider_message, provider_review").in("id", itemIds)
+      .or("provider_order_id.not.is.null,provider_sku_snapshot.not.is.null,provider_review.not.is.null");
+    if (providerError) throw providerError;
+    for (const provider of providers) {
+      if (!provider.provider_message) continue;
+      const { error } = await db.from("order_deliveries").update({ text_content: provider.provider_message })
+        .eq("order_item_id", provider.id).eq("delivery_type", "text");
+      if (error) throw error;
+    }
+    for (const job of smmJobs) {
+      if (!job.message) continue;
+      const { error } = await db.from("order_deliveries").update({ text_content: job.message })
+        .eq("order_item_id", job.order_item_id).eq("delivery_type", "text");
+      if (error) throw error;
+    }
+
+    if (providers.every(provider => !provider.provider_review && provider.provider_status === "Sukses") &&
+        smmJobs.length === smmItems.length && smmJobs.every(job => job.status === "completed")) {
+      return await completeDelivery();
+    }
+    const terminalSmm = smmJobs.filter(job => ["completed", "partial", "failed", "review"].includes(job.status));
+    if (terminalSmm.length) {
+      const { error } = await db.from("smm_order_jobs").update({ next_check_at: null })
+        .in("order_item_id", terminalSmm.map(job => job.order_item_id)).in("status", ["completed", "partial", "failed", "review"]);
+      if (error) throw error;
+    }
+    const terminal = providers.filter(provider => ["Sukses", "Gagal"].includes(provider.provider_status ?? ""));
+    if (terminal.length) {
+      const { error } = await db.from("order_items").update({ provider_next_check_at: null }).in("id", terminal.map(provider => provider.id));
+      if (error) throw error;
+    }
+    const { error: releaseError } = await db.from("orders").update({ delivery_claimed_at: null })
+      .eq("id", orderId).eq("delivery_claimed_at", now);
+    if (releaseError) throw releaseError;
+    return true;
+  } catch (error) {
+    await db.from("orders").update({ delivery_claimed_at: null })
+      .eq("id", orderId).eq("delivery_claimed_at", now);
     throw error;
   }
 }

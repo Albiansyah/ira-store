@@ -1,18 +1,56 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
+import { FormEvent, Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { KeyRound, Mail, Lock, ShieldCheck, Eye, EyeOff, User } from "lucide-react";
 import { supabase } from "@/lib/supabaseClient";
 
 export default function LoginPage() {
+  return (
+    <Suspense fallback={<main className="min-h-screen p-8">Memuat akun...</main>}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
-  const [signup, setSignup] = useState(false);
+  const next = useSearchParams().get("next");
+  const fromCheckout = next === "checkout";
+  const destination = fromCheckout ? "/checkout" : next === "orders" ? "/account/orders" : "/account";
+  const [signup, setSignup] = useState(fromCheckout);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   
   // State untuk toggle mata password
   const [showPassword, setShowPassword] = useState(false);
+
+  useEffect(() => {
+    if (!next) return;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) router.replace(destination);
+    });
+    return () => subscription.unsubscribe();
+  }, [destination, next, router]);
+
+  async function sendAccountEmail(form: HTMLFormElement) {
+    const email = String(new FormData(form).get("identity") ?? "").trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setFeedback("Masukkan alamat email akun kamu.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: new URL("/reset-password", window.location.origin).href,
+      });
+      setFeedback(error ? "Email belum bisa dikirim. Silakan coba lagi." : "Cek kotak masuk dan folder spam email kamu.");
+    } catch {
+      setFeedback("Email belum bisa dikirim. Silakan coba lagi.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function authenticate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -25,7 +63,7 @@ export default function LoginPage() {
     
     try {
       // 1. JIKA BUKAN SIGNUP (LOGIN), COBA CEK ADMIN DULU
-      if (!signup) {
+      if (!signup && !next) {
         const adminRes = await fetch("/api/admin/session", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -44,7 +82,10 @@ export default function LoginPage() {
       
       // PERBAIKAN: Tangkap juga nilai 'data' dari Supabase
       const { data, error } = signup
-        ? await supabase.auth.signUp(credentials)
+        ? await supabase.auth.signUp({
+          ...credentials,
+          options: fromCheckout ? { emailRedirectTo: new URL("/checkout", window.location.origin).href } : undefined,
+        })
         : await supabase.auth.signInWithPassword(credentials);
         
       if (error) {
@@ -52,10 +93,10 @@ export default function LoginPage() {
       } else if (data.session) {
         // PERBAIKAN: Jika ada session (berarti login sukses / signup tanpa confirm email)
         // Langsung arahkan ke dashboard
-        router.replace("/account");
+        router.replace(destination);
       } else if (signup) {
         // Fallback: Jika session kosong (karena confirm email menyala kembali)
-        setFeedback("Pendaftaran berhasil. Silakan cek email kamu untuk konfirmasi.");
+        setFeedback("Akun sudah dibuat, tetapi belum mendapatkan sesi masuk. Hubungi bantuan jika kamu belum bisa masuk.");
       }
     } catch {
       setFeedback("Terjadi kesalahan sistem.");
@@ -75,6 +116,7 @@ export default function LoginPage() {
           <h1 className="text-3xl font-black uppercase tracking-tight">
             {signup ? "Daftar Akun" : "Masuk iStore"}
           </h1>
+          {fromCheckout && <p className="mt-2 text-sm font-bold text-gray-600">Gunakan akun untuk melanjutkan checkout dan mengakses produk di Pesanan Saya.</p>}
         </div>
 
         <form className="space-y-4" onSubmit={authenticate}>
@@ -129,6 +171,14 @@ export default function LoginPage() {
           >
             {busy ? "Memproses..." : signup ? "Daftar Sekarang" : "Masuk"}
           </button>
+          <div className="flex flex-wrap gap-3">
+            {!signup && (
+              <button type="button" disabled={busy} onClick={event => {
+                if (event.currentTarget.form) void sendAccountEmail(event.currentTarget.form);
+              }} className="text-sm font-bold underline">Lupa kata sandi</button>
+            )}
+
+          </div>
         </form>
 
         <div className="text-center mt-5">

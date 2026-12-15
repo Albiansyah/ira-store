@@ -14,6 +14,7 @@ type Product = { id: string; name: string; description: string | null; price: nu
 const currency = new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", maximumFractionDigits: 0 });
 
 const sections = [
+  { type: "smm", title: "SMM", detail: "Layanan media sosial berdasarkan tautan dan jumlah", tone: "mint", bg: "bg-cyan-300" },
   { type: "ai_subscription", title: "Langganan AI", detail: "Akses alat AI premium untuk kerja dan belajar", tone: "lime", bg: "bg-lime-300" },
   { type: "ai", title: "Produk AI", detail: "Perangkat dan kebutuhan digital berbasis AI", tone: "lavender", bg: "bg-purple-300" },
   { type: "gmail", title: "Akun Email", detail: "Pilih paket akun Gmail sesuai kebutuhanmu", tone: "peach", bg: "bg-orange-300" },

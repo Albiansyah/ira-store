@@ -2,9 +2,11 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import Overview from "@/components/admin/Overview";
+import SmmManager from "@/components/admin/SmmManager";
 import ProductManager from "@/components/admin/ProductManager";
 import { categoryLabels, type CatalogCategory } from "@/lib/productCategories";
 import { BannerPanel, ReportsPanel, SyncPanel } from "@/components/admin/Operations";
+import CartRecommendationEditor from "@/components/admin/CartRecommendationEditor";
 import CatalogStudio from "@/components/admin/CatalogStudio";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
@@ -16,7 +18,7 @@ import {
 
 const adminMenus = [
   { name: "Toko", links: [["overview", "Ringkasan"], ["orders", "Pesanan"], ["finance", "Keuangan"]] },
-  { name: "Operasional", links: [["catalog", "Upload logo bulk"], ["sync", "Sinkronisasi"], ["banner", "Banner"], ["reports", "Laporan pelanggan"]] },
+  { name: "Operasional", links: [["catalog", "Katalog & rekomendasi"], ["sync", "Sinkronisasi"], ["banner", "Banner"], ["reports", "Laporan pelanggan"]] },
 ] as const;
 
 type ProductTab = `${CatalogCategory}-${"manage" | "create" | "availability"}`;
@@ -121,9 +123,8 @@ export default function AdminDashboardPage() {
     if (activeTab !== "overview") return;
     const controller = new AbortController();
     async function countStock() {
-      const { count, error } = await supabase.from("accounts_stock")
-        .select("id", { count: "exact", head: true }).eq("is_used", false).abortSignal(controller.signal);
-      if (!controller.signal.aborted) setOverviewStock(error ? null : count);
+      const response = await fetch("/api/products/stock", { signal: controller.signal }).catch(() => null);
+      if (response?.ok && !controller.signal.aborted) setOverviewStock((await response.json()).count);
     }
     void countStock();
     const timer = setInterval(countStock, 30000);
@@ -209,10 +210,9 @@ export default function AdminDashboardPage() {
 
   async function loadOrders(silent = false) {
     if (!silent) setLoading(true);
-    const { data, error } = await supabase.from("orders").select(`
-        id, buyer_email, buyer_phone, status, created_at,
-        order_items ( total_price )
-      `).order("created_at", { ascending: false });
+    const response = await fetch("/api/admin/orders").catch(() => null);
+    const error = !response?.ok;
+    const data = response?.ok ? await response.json() : null;
 
     if (error) {
       if (!silent) showToast("Gagal memuat pesanan", "error");
@@ -229,26 +229,14 @@ export default function AdminDashboardPage() {
   useEffect(() => { loadOrders(); }, []);
 
   useEffect(() => {
-    const channel = supabase.channel("orders-changes").on("postgres_changes", { event: "*", schema: "public", table: "orders" }, async (payload) => {
-      await loadOrders(true);
-      if (payload.eventType === "INSERT") showToast("Pesanan baru masuk!", "info");
-      else if (payload.eventType === "UPDATE" && (payload.new as any).status === "completed") showToast("Pesanan berhasil diproses!", "success");
-    }).subscribe();
-
-    const itemsChannel = supabase.channel("order-items-changes").on("postgres_changes", { event: "*", schema: "public", table: "order_items" }, async () => {
-      await loadOrders(true);
-    }).subscribe();
-
-    return () => { supabase.removeChannel(channel); supabase.removeChannel(itemsChannel); };
-  }, []);
-
-  useEffect(() => {
     const interval = setInterval(() => loadOrders(true), 30000);
     return () => clearInterval(interval);
   }, []);
 
   async function loadStock(silent = false) {
-    const { data, error } = await supabase.from("accounts_stock").select("id, username, password, is_used, created_at").order("created_at", { ascending: false });
+    const response = await fetch("/api/admin/stock").catch(() => null);
+    const error = !response?.ok;
+    const data = response?.ok ? await response.json() : null;
     if (error) { if (!silent) showToast("Gagal memuat stok", "error"); }
     else if (data) setStockAccounts(data as StockAccount[]);
   }
@@ -259,13 +247,18 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     if (activeTab !== "stock" && activeTab !== "stock-add") return;
-    const channel = supabase.channel("stock-changes").on("postgres_changes", { event: "*", schema: "public", table: "accounts_stock" }, (payload) => {
-      if (payload.eventType === "INSERT") setStockAccounts((prev) => [payload.new as StockAccount, ...prev]);
-      else if (payload.eventType === "UPDATE") setStockAccounts((prev) => prev.map((s) => (s.id === payload.new.id ? payload.new as StockAccount : s)));
-      else if (payload.eventType === "DELETE") setStockAccounts((prev) => prev.filter((s) => s.id !== payload.old.id));
-    }).subscribe();
-    return () => { supabase.removeChannel(channel); };
+    const timer = setInterval(() => loadStock(true), 30000);
+    return () => clearInterval(timer);
   }, [activeTab]);
+
+  async function stockAction(body: object) {
+    const response = await fetch("/api/admin/stock", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    if (response.ok) await loadStock(true);
+    return response.ok ? { data: result, error: null } : { data: [], error: result };
+  }
 
   async function markPaid(orderId: string) {
     setProcessingId(orderId);
@@ -273,7 +266,7 @@ export default function AdminDashboardPage() {
       const res = await fetch("/api/orders/mark-paid", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId }) });
       const data = await res.json();
       if (!res.ok) showToast(`Gagal memproses order: ${data.error}`, "error");
-      else showToast("Order berhasil diproses dan WA dikirim!", "success");
+      else { showToast("Pesanan berhasil diproses", "success"); await loadOrders(true); }
     } catch (err: any) {
       showToast(`Error: ${err.message || "Terjadi kesalahan"}`, "error");
     } finally { setProcessingId(null); }
@@ -284,7 +277,7 @@ export default function AdminDashboardPage() {
       if (!singleUsername.trim() || !singlePassword.trim()) return showToast("Username dan password harus diisi", "error");
       setAddingStock(true);
       try {
-        const { error } = await supabase.from("accounts_stock").insert([{ username: singleUsername.trim(), password: singlePassword.trim(), is_used: false }]).select();
+        const { error } = await stockAction({ action: "add", accounts: [{ username: singleUsername.trim(), password: singlePassword.trim() }] });
         if (error) showToast("Gagal menambahkan akun: " + error.message, "error");
         else {
           showToast("Berhasil menambahkan 1 akun!", "success");
@@ -306,7 +299,7 @@ export default function AdminDashboardPage() {
 
       if (accounts.length === 0) return showToast("Format tidak valid. Gunakan: username|password", "error");
       
-      const { error } = await supabase.from("accounts_stock").insert(accounts).select();
+      const { error } = await stockAction({ action: "add", accounts });
       if (error) showToast("Gagal menambahkan stok: " + error.message, "error");
       else {
         showToast(`Berhasil menambahkan ${accounts.length} akun!`, "success");
@@ -322,7 +315,7 @@ export default function AdminDashboardPage() {
       message: "Akun yang dihapus tidak dapat dikembalikan. Yakin ingin melanjutkan?",
       type: "danger",
       onConfirm: async () => {
-        const { data, error } = await supabase.from("accounts_stock").delete().eq("id", id).eq("is_used", false).select("id");
+        const { data, error } = await stockAction({ action: "delete", ids: [id] });
         if (error || !data.length) showToast("Stok gagal dihapus atau sudah terpakai", "error");
         else {
           showToast("Akun berhasil dihapus!", "success");
@@ -347,7 +340,7 @@ export default function AdminDashboardPage() {
       message: `${selectedStockIds.length} akun akan dihapus secara permanen. Yakin ingin melanjutkan?`,
       type: "danger",
       onConfirm: async () => {
-        const { data, error } = await supabase.from("accounts_stock").delete().in("id", selectedStockIds).eq("is_used", false).select("id");
+        const { data, error } = await stockAction({ action: "delete", ids: selectedStockIds });
         if (error) showToast("Gagal menghapus akun terpilih: " + error.message, "error");
         else { showToast(`${data.length} akun tersedia dihapus`, "success"); setSelectedStockIds([]); }
       },
@@ -452,14 +445,14 @@ export default function AdminDashboardPage() {
                     </button>
                     {isOpen && (
                       <div className="pl-3 sm:pl-4 mt-1 space-y-1 border-l-2 border-black border-dashed ml-3 sm:ml-4 py-1">
-                        {menuLink(`${category}-manage`, "Kelola produk")}
-                        {menuLink(`${category}-create`, "Tambah produk")}
+                        {menuLink(`${category}-manage`, category === "smm" ? "Layanan & harga" : "Kelola produk")}
+                        {category !== "smm" && menuLink(`${category}-create`, "Tambah produk")}
                         {category === "gmail" ? (
                           <>
                             {menuLink("stock", "Kelola stok")}
                             {menuLink("stock-add", "Tambah stok")}
                           </>
-                        ) : menuLink(`${category}-availability`, "Ketersediaan")}
+                        ) : category !== "smm" && menuLink(`${category}-availability`, "Ketersediaan")}
                       </div>
                     )}
                   </div>
@@ -560,8 +553,9 @@ export default function AdminDashboardPage() {
           </>
         )}
 
-        {activeTab === "catalog" && <CatalogStudio />}
-        {productCategory && <ProductManager key={activeTab} category={productCategory} add={productAction === "create"} stock={productAction === "availability"} />}
+        {activeTab === "catalog" && <div className="space-y-6"><CartRecommendationEditor /><CatalogStudio /></div>}
+        {productCategory === "smm" && <SmmManager />}
+        {productCategory && productCategory !== "smm" && <ProductManager key={activeTab} category={productCategory} add={productAction === "create"} stock={productAction === "availability"} />}
         {productCategory === "ppob" && productAction === "availability" && <button className="mt-4 px-4 sm:px-5 py-2.5 bg-white border-2 border-black font-black uppercase text-xs sm:text-sm rounded-xl shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" onClick={() => goTo("sync")}>Buka Sinkronisasi PPOB</button>}
         {activeTab === "sync" && <SyncPanel />}
         {activeTab === "banner" && <BannerPanel />}
@@ -636,7 +630,7 @@ export default function AdminDashboardPage() {
           <form id="stock-edit" className="bg-white border-4 border-black rounded-2xl p-4 sm:p-8 shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] space-y-4 sm:space-y-5" onSubmit={async event => {
             event.preventDefault(); setSavingStockEdit(true);
             try {
-              const { data, error } = await supabase.from("accounts_stock").update({ username: stockEdit.username.trim(), password: stockEdit.password.trim() }).eq("id", stockEdit.id).eq("is_used", false).select("id").maybeSingle();
+              const { data, error } = await stockAction({ action: "edit", ...stockEdit });
               if (error || !data) return showToast("Stok gagal diubah atau sudah terpakai", "error");
               setStockEdit(null); await loadStock(true); showToast("Stok akun diperbarui", "success");
             } finally { setSavingStockEdit(false); }

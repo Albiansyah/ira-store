@@ -1,8 +1,10 @@
+import type { TargetCheck } from "./digitalTargets";
+
 // src/lib/types.ts
 
 export type OrderStatus = "pending" | "paid" | "completed" | "cancelled";
 
-export type ProductType = "gmail" | "ebook" | "app" | "template" | "ppob" | "ai" | "ai_subscription";
+export type ProductType = "gmail" | "ebook" | "app" | "template" | "ppob" | "ai" | "ai_subscription" | "smm";
 
 export interface CartItemInput {
   productId: string;
@@ -12,6 +14,9 @@ export interface CartItemInput {
 export interface ProductRow {
   id: string;
   name: string;
+  target_data?: string | null;
+  targetCheck?: TargetCheck;
+  smmQuantity?: number;
   slug?: string; 
   description?: string; 
   price: number;

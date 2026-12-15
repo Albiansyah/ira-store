@@ -2,39 +2,58 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { useCart } from "@/context/CartContext";
+import { useRouter } from "next/navigation";
+import SmmOrderDialog from "@/components/SmmOrderDialog";
+import { toProductRow } from "@/lib/publicCatalog";
+import DigitalTargetDialog from "@/components/DigitalTargetDialog";
+import { CartRecommendation } from "@/components/CartPanel";
+import { accountFetch } from "@/lib/accountClient";
+import { supabase } from "@/lib/supabaseClient";
+import { cartItemTotal, cartLineKey, useCart, type CartItem } from "@/context/CartContext";
 import {
   ShieldCheck, ShoppingBag, Zap, Smartphone, Mail, Trash2, Minus, Plus, AlertCircle, Info, CheckCircle2, ArrowRight, ChevronDown
 } from "lucide-react";
 
 export default function CheckoutPage() {
+  const router = useRouter();
   const {
     cart,
     updateQuantity,
     removeFromCart,
-    clearCart,
     totalPrice,
     totalUnitsInCart,
     stockAvailable,
     isCartLoading,
+    addToCart,
+    setCartOpen,
+    totalItems,
+    refreshCatalog,
+    catalog,
+    replaceTarget,
+    cartOpen,
   } = useCart();
 
+  const [editingSmm, setEditingSmm] = useState<CartItem | null>(null);
+  const smmProduct = catalog?.find(product => product.id === editingSmm?.productId);
+  const [editingTarget, setEditingTarget] = useState<CartItem | null>(null);
+  const targetProduct = catalog?.find(product => product.id === editingTarget?.productId);
   const [payment, setPayment] = useState<{ code: string; url: string; total: number } | null>(null);
   const [buyerEmail, setBuyerEmail] = useState("");
   const [buyerPhone, setBuyerPhone] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [phoneError, setPhoneError] = useState<string | null>(null);
-  const [emailError, setEmailError] = useState<string | null>(null);
-
-  // Validasi email real-time
   useEffect(() => {
-    if (buyerEmail && !buyerEmail.includes("@")) {
-      setEmailError("Format email tidak valid");
-    } else {
-      setEmailError(null);
-    }
-  }, [buyerEmail]);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.user.email) {
+        setBuyerEmail(session.user.email);
+      } else {
+        setBuyerEmail("");
+        router.replace("/login?next=checkout");
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [router]);
 
   // Validasi nomor WA real-time
   useEffect(() => {
@@ -97,11 +116,9 @@ export default function CheckoutPage() {
     setError(null);
 
     if (cart.length === 0) return setError("Keranjang kosong.");
-    if (!buyerEmail || emailError) return setError("Alamat email tidak valid.");
+    if (!buyerEmail) return;
+    if (cart.some(item => item.productType === "ppob" && !item.targetCheck)) return setError("Cek tujuan setiap item PPOB atau game sebelum melanjutkan.");
     if (!buyerPhone || phoneError) return setError("Nomor WhatsApp tidak valid.");
-    if (stockAvailable !== null && totalUnitsInCart > stockAvailable) {
-      return setError("Stok tidak cukup untuk jumlah pesanan Anda.");
-    }
 
     setLoading(true);
 
@@ -109,31 +126,52 @@ export default function CheckoutPage() {
       const affiliateCode = localStorage.getItem("affiliate_ref") || null;
 
       const payload = {
-        buyerEmail,
         buyerPhone,
         referralCode: affiliateCode,
-        items: cart.map((item: any) => ({
+        items: cart.map((item) => ({
           productId: item.productId,
           quantity: item.quantity,
           target_data: item.target_data || null,
         })),
       };
 
-      const res = await fetch("/api/orders/create", {
+      const fingerprint = JSON.stringify(payload);
+      const storageKey = "istore.checkoutAttempt";
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+      const attempt = saved?.fingerprint === fingerprint ? saved.attempt : crypto.randomUUID();
+      sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint, attempt }));
+
+      const res = await accountFetch("/api/orders/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload, attempt, expectedTotal: totalPrice,
+          items: payload.items.map((item, index) => ({ ...item, target_check: cart[index].targetCheck?.token })),
+        }),
       });
 
+      if (res.status === 401) {
+        router.replace("/login?next=checkout");
+        setLoading(false);
+        return;
+      }
       const data = await res.json();
 
+      if (data.statusUrl) {
+        router.push(data.statusUrl);
+        setLoading(false);
+        return;
+      }
+
       if (!res.ok || !data.success) {
+        if (data.priceChanged) await refreshCatalog();
         setError(data?.error || "Gagal memproses pesanan.");
         setLoading(false);
         return;
       }
 
       if (data.paymentUrl && data.orderId) {
+        sessionStorage.setItem(storageKey, JSON.stringify({ fingerprint, attempt, orderId: data.orderId }));
         setPayment({ code: data.orderId, url: data.paymentUrl, total: data.grandTotal });
         setLoading(false);
       } else {
@@ -179,7 +217,6 @@ export default function CheckoutPage() {
             {/* PERBAIKAN: Teks tombol jadi netral */}
             <a 
               href={payment.url} 
-              onClick={clearCart} 
               className="flex-1 flex items-center justify-center gap-2 px-6 py-4 bg-yellow-400 border-2 border-black font-black uppercase shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-[4px] active:translate-y-[4px] active:shadow-none transition-all"
             >
               Bayar Sekarang <ArrowRight size={20} strokeWidth={3} />
@@ -197,7 +234,7 @@ export default function CheckoutPage() {
   }
 
   // ─── TAMPILAN LOADING ───
-  if (isCartLoading) {
+  if (isCartLoading || !buyerEmail) {
     return (
       <main className="min-h-screen bg-[#f4f4f0] flex items-center justify-center">
         <div className="bg-white border-4 border-black px-8 py-6 rounded-2xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] flex items-center gap-3">
@@ -252,8 +289,8 @@ export default function CheckoutPage() {
                 </div>
 
                 <div className="space-y-4">
-                  {cart.map((item: any) => (
-                    <div key={item.productId} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-[#f4f4f0] border-2 border-black">
+                  {cart.map((item) => (
+                    <div key={cartLineKey(item)} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl bg-[#f4f4f0] border-2 border-black">
                       <div className="flex-1">
                         <h3 className="font-black uppercase text-lg leading-tight">{item.name}</h3>
 
@@ -278,28 +315,49 @@ export default function CheckoutPage() {
                         {item.target_data && (
                           <div className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-1 rounded-md bg-cyan-300 border-2 border-black text-black text-xs font-black uppercase shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
                             <Smartphone className="w-3.5 h-3.5" strokeWidth={3} />
-                            Target: {item.target_data}
+                            <span className="min-w-0 break-all normal-case">Target: {item.target_data}</span>
                           </div>
+                        )}
+
+                        {item.productType === "ppob" && (
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            {item.targetCheck?.nickname && <span className="font-bold">{item.targetCheck.nickname}</span>}
+                            <button type="button" className="min-h-11 font-bold underline"
+                              onClick={() => {
+                                if (catalog?.some(product => product.id === item.productId && product.targetKind)) setEditingTarget(item);
+                                else setError("Produk ini sedang tidak tersedia. Hapus dari keranjang untuk melanjutkan.");
+                              }}>
+                              {item.targetCheck ? "Cek Ulang Tujuan" : "Cek Tujuan"}
+                            </button>
+                          </div>
+                        )}
+
+                        {item.productType === "smm" && (
+                          <button type="button" className="min-h-11 font-bold underline" onClick={() => {
+                            if (catalog?.some(product => product.id === item.productId && product.smm)) setEditingSmm(item);
+                            else setError("Layanan SMM sedang tidak tersedia.");
+                          }}>Ubah Tautan atau Jumlah</button>
                         )}
 
                         {/* Quantity Controls */}
                         <div className="flex items-center gap-2 mt-4">
-                          <button onClick={() => handleQuantityChange(item.productId, item.quantity - 1)} className="w-9 h-9 rounded-lg bg-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all">
+                          <button disabled={item.productType === "smm"} onClick={() => handleQuantityChange(cartLineKey(item), item.quantity - 1)} className="w-9 h-9 rounded-lg bg-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all">
                             <Minus className="w-4 h-4" strokeWidth={3} />
                           </button>
                           <input
                             type="text"
                             inputMode="numeric"
                             value={item.quantity}
-                            onChange={(e) => handleManualQuantityChange(item.productId, e.target.value)}
+                            readOnly={["ppob", "smm"].includes(item.productType)}
+                            onChange={(e) => handleManualQuantityChange(cartLineKey(item), e.target.value)}
                             onFocus={(e) => e.target.select()}
                             className="w-14 h-9 text-center bg-white border-2 border-black rounded-lg font-black focus:outline-none focus:shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] transition-all"
                           />
-                          <button onClick={() => handleQuantityChange(item.productId, item.quantity + 1)} className="w-9 h-9 rounded-lg bg-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all">
+                          <button disabled={["ppob", "smm"].includes(item.productType)} onClick={() => handleQuantityChange(cartLineKey(item), item.quantity + 1)} className="w-9 h-9 rounded-lg bg-white border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all">
                             <Plus className="w-4 h-4" strokeWidth={3} />
                           </button>
 
-                          <button onClick={() => removeFromCart(item.productId)} className="ml-2 w-9 h-9 rounded-lg bg-red-400 border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all hover:bg-red-500">
+                          <button onClick={() => removeFromCart(cartLineKey(item))} className="ml-2 w-9 h-9 rounded-lg bg-red-400 border-2 border-black flex items-center justify-center shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all hover:bg-red-500">
                             <Trash2 className="w-4 h-4" strokeWidth={2.5} />
                           </button>
                         </div>
@@ -307,9 +365,9 @@ export default function CheckoutPage() {
 
                       <div className="text-left sm:text-right border-t-2 border-black border-dashed sm:border-t-0 pt-3 sm:pt-0">
                         <p className="font-black text-xl">
-                          Rp {(item.price * item.quantity).toLocaleString("id-ID")}
+                          Rp {cartItemTotal(item).toLocaleString("id-ID")}
                         </p>
-                        <p className="text-xs font-bold text-gray-500 mt-1">@ Rp {item.price.toLocaleString("id-ID")}</p>
+                        <p className="text-xs font-bold text-gray-500 mt-1">@ Rp {item.price.toLocaleString("id-ID")}{item.productType === "smm" ? " / 1.000" : ""}</p>
                       </div>
                     </div>
                   ))}
@@ -332,11 +390,9 @@ export default function CheckoutPage() {
                     <input
                       type="email"
                       value={buyerEmail}
-                      onChange={(e) => setBuyerEmail(e.target.value)}
-                      className={`w-full bg-[#f4f4f0] border-2 ${emailError ? 'border-red-500' : 'border-black'} rounded-xl px-4 py-3 font-bold focus:outline-none focus:ring-0 focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] focus:-translate-y-0.5 focus:bg-white transition-all appearance-none`}
-                      placeholder="email@anda.com"
+                      readOnly
+                      className="w-full bg-[#f4f4f0] border-2 border-black rounded-xl px-4 py-3 font-bold"
                     />
-                    {emailError && <p className="text-xs font-bold text-red-500 flex items-center gap-1"><AlertCircle className="w-3.5 h-3.5" strokeWidth={3} /> {emailError}</p>}
                   </div>
 
                   {/* WA */}
@@ -357,7 +413,7 @@ export default function CheckoutPage() {
 
                 <div className="mt-6 p-4 rounded-xl bg-cyan-100 border-2 border-black flex items-start gap-3">
                   <Info className="w-5 h-5 shrink-0 text-black mt-0.5" strokeWidth={2.5} />
-                  <p className="text-sm font-bold text-black leading-relaxed">Pastikan email dan WhatsApp aktif. Kami akan mengirimkan invoice dan notifikasi pesanan ke kontak ini.</p>
+                  <p className="text-sm font-bold text-black leading-relaxed">Gunakan nomor WhatsApp aktif agar kami dapat menghubungi Anda jika pesanan membutuhkan bantuan.</p>
                 </div>
               </div>
             </div>
@@ -370,13 +426,13 @@ export default function CheckoutPage() {
                 <div className="space-y-4 mb-6">
                   <div className="flex justify-between items-center font-bold text-gray-600">
                     <span>Total Produk</span>
-                    <span className="bg-black text-white px-3 py-1 rounded-full text-sm">{cart.reduce((total, item) => total + item.quantity, 0)} Item</span>
+                    <span className="bg-black text-white px-3 py-1 rounded-full text-sm">{totalItems} Item</span>
                   </div>
 
                   {stockAvailable !== null && totalUnitsInCart > stockAvailable && (
                     <div className="flex items-center gap-2 text-sm font-bold text-black bg-red-400 border-2 border-black rounded-lg p-3 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
                       <AlertCircle className="w-5 h-5 shrink-0" strokeWidth={2.5} />
-                      Stok tidak cukup! (Sisa: {stockAvailable})
+                      Stok untuk pesanan baru terbatas (tersedia: {stockAvailable}).
                     </div>
                   )}
 
@@ -397,7 +453,7 @@ export default function CheckoutPage() {
 
                 <button
                   onClick={handleSubmit}
-                  disabled={loading || !buyerEmail || !buyerPhone || !!phoneError || !!emailError || (stockAvailable !== null && totalUnitsInCart > stockAvailable)}
+                  disabled={loading || !buyerEmail || !buyerPhone || !!phoneError}
                   className="w-full py-4 rounded-xl bg-yellow-400 border-2 border-black text-black font-black uppercase text-lg shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-[4px] active:translate-y-[4px] active:shadow-none transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
                 >
                   {loading ? (
@@ -412,6 +468,8 @@ export default function CheckoutPage() {
                   )}
                 </button>
 
+                {!cartOpen && <div className="mt-5"><CartRecommendation /></div>}
+
                 {/* PERBAIKAN: Teks footer jadi netral */}
                 <p className="mt-5 text-xs font-bold text-center text-gray-500 leading-relaxed">
                   Dengan melanjutkan, Anda menyetujui Syarat & Ketentuan iStore.com. Pembayaran diproses secara aman & otomatis.
@@ -422,6 +480,29 @@ export default function CheckoutPage() {
           </div>
         )}
       </div>
+      {editingSmm && smmProduct?.smm && (
+        <SmmOrderDialog product={{ ...smmProduct, smm: smmProduct.smm }}
+          previous={{ link: editingSmm.target_data ?? "", quantity: editingSmm.quantity }}
+          onClose={() => setEditingSmm(null)}
+          onAdd={(link, quantity) => {
+            if (!addToCart({ ...toProductRow(smmProduct, link), smmQuantity: quantity })) return false;
+            if (link !== editingSmm.target_data) removeFromCart(cartLineKey(editingSmm));
+            setCartOpen(false);
+            setEditingSmm(null);
+            return true;
+          }} />
+      )}
+      {editingTarget && targetProduct?.targetKind && (
+        <DigitalTargetDialog
+          product={{ ...targetProduct, targetKind: targetProduct.targetKind }} previous={editingTarget.targetCheck}
+          onClose={() => setEditingTarget(null)}
+          onConfirm={target => {
+            replaceTarget(cartLineKey(editingTarget), target);
+            setEditingTarget(null);
+            setError(null);
+          }}
+        />
+      )}
     </main>
   );
 }

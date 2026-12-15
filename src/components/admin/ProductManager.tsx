@@ -7,7 +7,9 @@ import {
   Globe, Percent
 } from "lucide-react";
 import ProductMark, { productLabels } from "@/components/ProductMark";
+import { targetKinds, type TargetPolicy } from "@/lib/digitalTargets";
 import { categoryLabels, type CatalogCategory, type ManagedProductType } from "@/lib/productCategories";
+import { notifyCatalogChanged } from "@/lib/publicCatalog";
 import { checkoutPrice } from "@/lib/price";
 
 type Product = {
@@ -21,6 +23,9 @@ type Product = {
   image_url?: string | null;
   file_url: string | null;
   provider_sku?: string | null;
+  digiflazz_policy?: TargetPolicy | null;
+  provider_catalog?: { cost?: number; available?: boolean } | null;
+  provider_checked_at?: string | null;
   is_active: boolean;
   platform?: string | null;
   duration?: string | null;
@@ -58,6 +63,7 @@ const PLATFORM_LOGOS: Record<string, string> = {
 export default function ProductManager({ category, add = false, stock = false }: { category: CatalogCategory; add?: boolean; stock?: boolean }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
+  const [priceEditor, setPriceEditor] = useState<Product | null>(null);
   const [editor, setEditor] = useState<{ product: Product | null } | null>(add ? { product: null } : null);
   const [deleting, setDeleting] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
@@ -132,6 +138,7 @@ export default function ProductManager({ category, add = false, stock = false }:
   }, [editor]);
 
   function update(product: Product) {
+    notifyCatalogChanged();
     setProducts(current => [...current.filter(row => row.id !== product.id), product].sort((a, b) => a.name.localeCompare(b.name, "id")));
   }
 
@@ -214,11 +221,36 @@ export default function ProductManager({ category, add = false, stock = false }:
       const result = await response.json();
       if (!response.ok) throw new Error(result.error);
       setProducts(current => current.filter(row => row.id !== deleting.id));
+      notifyCatalogChanged();
       setDeleting(null);
       setFeedback("Produk dihapus");
     } catch (error) {
       setFormError(error instanceof Error ? error.message : "Produk gagal dihapus");
     } finally { setBusy(false); }
+  }
+
+  async function savePrice(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!priceEditor) return;
+    const form = new FormData(event.currentTarget);
+    const discount = form.get("discount");
+    setBusy(true);
+    setFeedback("");
+    try {
+      const response = await fetch("/api/admin/prices", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: priceEditor.id, price: Number(form.get("price")), discount_price: discount ? Number(discount) : null }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error);
+      update({ ...priceEditor, ...result });
+      setPriceEditor(null);
+      setFeedback("Harga Gmail diperbarui.");
+    } catch (error) {
+      setFeedback(error instanceof Error ? error.message : "Harga belum tersimpan");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function availability(row: Product) {
@@ -286,6 +318,23 @@ export default function ProductManager({ category, add = false, stock = false }:
           )}
 
           <div className="divide-y-2 divide-black border-2 border-black rounded-xl overflow-hidden">
+            {priceEditor && (
+              <form key={priceEditor.id} onSubmit={savePrice} className="p-4 border-y-2 border-black bg-cyan-50 space-y-3">
+                <p className="font-black">{priceEditor.name}</p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="font-bold">Harga normal
+                    <input name="price" className={inputClass} type="number" required min={1000} max={100000000} defaultValue={priceEditor.price} />
+                  </label>
+                  <label className="font-bold">Harga diskon (opsional)
+                    <input name="discount" className={inputClass} type="number" min={1000} max={100000000} defaultValue={priceEditor.discount_price ?? ""} />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button className="min-h-11 px-4 font-bold rounded-lg border-2 border-black bg-yellow-400" disabled={busy}>Simpan Harga</button>
+                  <button type="button" className="min-h-11 px-4 font-bold underline" onClick={() => setPriceEditor(null)} disabled={busy}>Batal</button>
+                </div>
+              </form>
+            )}
             {loading ? (
               <div className="p-12 text-center font-black uppercase text-gray-500 animate-pulse">Memuat produk...</div>
             ) : !visible.length ? (
@@ -309,6 +358,12 @@ export default function ProductManager({ category, add = false, stock = false }:
                   </div>
 
                   <div className="flex gap-2 w-full sm:w-auto shrink-0 justify-end mt-2 sm:mt-0">
+                    {category === "gmail" && !stock && (
+                      <button type="button" onClick={() => { setPriceEditor(product); setFeedback(""); }}
+                        className="min-h-11 px-2 rounded-lg bg-yellow-300 border-2 border-black font-bold text-xs">
+                        Ubah Harga
+                      </button>
+                    )}
                     {stock ? (
                       category !== "ppob" && (
                         <button
@@ -412,6 +467,34 @@ export default function ProductManager({ category, add = false, stock = false }:
                   <label className={label}>Unit per Pesanan</label>
                   <input name="units" type="number" min={1} max={10000} defaultValue={row?.unit_count ?? 1} required className={inputClass} />
                 </div>
+                {category === "ppob" && (
+                  <fieldset className="sm:col-span-2 border-2 border-black rounded-xl p-4 grid sm:grid-cols-2 gap-4">
+                    <legend className="font-black">Aturan pengiriman Digiflazz</legend>
+                    <label className="font-bold">Jenis tujuan
+                      <select name="targetKind" defaultValue={row?.digiflazz_policy?.kind ?? ""} className={inputClass}>
+                        <option value="">Belum dikonfigurasi (draf)</option>
+                        {Object.entries(targetKinds).map(([value, labelText]) => <option value={value} key={value}>{labelText}</option>)}
+                      </select>
+                    </label>
+                    <label className="font-bold">Format pengiriman Mobile Legends
+                      <select name="targetFormat" defaultValue={row?.digiflazz_policy?.format === "dot" ? "dot" : "concat"} className={inputClass}>
+                        <option value="concat">User ID + Zone ID tanpa pemisah</option>
+                        <option value="dot">User ID titik Zone ID</option>
+                      </select>
+                    </label>
+                    <label className="font-bold">Awalan nomor HP (opsional, khusus pulsa/data)
+                      <input name="targetPrefixes" className={inputClass} placeholder="0812,0813" defaultValue={row?.digiflazz_policy?.prefixes.join(",") ?? ""} />
+                    </label>
+                    <label className="font-bold">Batas biaya penyedia (Rp)
+                      <input name="providerMaxCost" type="number" min={1} max={100000000} className={inputClass} defaultValue={row?.digiflazz_policy?.max_cost ?? ""} />
+                    </label>
+                    <p className="sm:col-span-2 text-sm">
+                      {row?.provider_catalog?.cost ? `Biaya sinkron terakhir: ${rupiah.format(row.provider_catalog.cost)}.` : "Belum ada biaya dari penyedia."}
+                      {" "}Pilih format sesuai SKU yang diuji di Digiflazz.
+                    </p>
+                  </fieldset>
+                )}
+
                 {category === "ppob" && (
                   <div>
                     <label className={label}>SKU Penyedia</label>

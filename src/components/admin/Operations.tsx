@@ -16,7 +16,7 @@ export function SyncPanel() {
     setBusy(true);
     setStatus("");
     try {
-      const response = await fetch("/api/products/sync-digiflazz", { method: "POST" });
+      const response = await fetch("/api/admin/sync-digiflazz", { method: "POST" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
       setDoneAt(new Date());

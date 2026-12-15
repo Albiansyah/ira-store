@@ -3,7 +3,6 @@
 import { Package, Clock, CreditCard, CircleCheck, CircleX, ArrowLeft, Copy, Check, Download, Printer, Mail, Phone, Calendar, FileText } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { supabase } from "@/lib/supabaseClient";
 
 interface OrderDetail {
   id: string;
@@ -22,6 +21,15 @@ interface OrderItemWithProduct {
   total_price: number;
   product_name: string;
   product_unit_count: number;
+  provider_sku_snapshot?: string | null;
+  provider_target?: string | null;
+  provider_order_id?: string | null;
+  provider_status?: string | null;
+  provider_review?: string | null;
+  provider_attempts?: number | null;
+  provider_next_check_at?: string | null;
+  target_data?: string | null;
+  smm_order_jobs?: { service_id: string; status: string; provider_order_id: string | null; submitted_at: string | null; message: string | null } | null;
 }
 
 export default function AdminOrderDetailPage() {
@@ -33,55 +41,28 @@ export default function AdminOrderDetailPage() {
   const [items, setItems] = useState<OrderItemWithProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [checkMessage, setCheckMessage] = useState("");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     async function load() {
       setLoading(true);
 
-      const { data: orderData, error: orderErr } = await supabase
-        .from("orders")
-        .select("id, buyer_email, buyer_phone, status, payment_reference, created_at")
-        .eq("id", orderId)
-        .single();
-
-      if (orderErr || !orderData) {
-        console.error("Order detail error:", orderErr);
-        setLoading(false);
-        return;
-      }
-
-      setOrder(orderData as OrderDetail);
-
-      const { data: itemsData, error: itemsErr } = await supabase
-        .from("order_items")
-        .select(`
-          id,
-          quantity,
-          effective_unit_count,
-          unit_price,
-          total_price,
-          products (
-            name,
-            unit_count
-          )
-        `)
-        .eq("order_id", orderId);
-
-      if (itemsErr || !itemsData) {
-        console.error("Order items detail error:", itemsErr);
-        setItems([]);
-      } else {
-        const mapped = (itemsData as any[]).map((row) => ({
-          id: row.id,
-          quantity: row.quantity,
-          effective_unit_count: row.effective_unit_count,
-          unit_price: row.unit_price,
-          total_price: row.total_price,
-          product_name: row.products?.name ?? "Unknown",
+      try {
+        const response = await fetch(`/api/admin/orders?id=${encodeURIComponent(orderId)}`);
+        if (!response.ok) throw new Error("Pesanan belum bisa dimuat");
+        const detail = await response.json();
+        setOrder(detail);
+        setItems(detail.order_items.map((row: any) => ({
+          ...row,
+          product_name: row.products?.name ?? "Produk",
           product_unit_count: row.products?.unit_count ?? 0,
-        }));
-        setItems(mapped);
+        })));
+      } catch {
+        setOrder(null);
+        setItems([]);
       }
 
       setLoading(false);
@@ -90,7 +71,44 @@ export default function AdminOrderDetailPage() {
     if (orderId) {
       load();
     }
-  }, [orderId, router]);
+  }, [orderId, router, refresh]);
+
+  async function checkProvider() {
+    setChecking(true);
+    setCheckMessage("");
+    try {
+      const response = await fetch("/api/cron/digiflazz", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ orderId }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      setCheckMessage("Data pesanan diperbarui sesuai respons penyedia.");
+      setRefresh(previous => previous + 1);
+    } catch (error) {
+      setCheckMessage(error instanceof Error ? error.message : "Status belum bisa dimuat");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function attachSmmOrder(event: React.FormEvent<HTMLFormElement>, itemId: string) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setChecking(true);
+    setCheckMessage("");
+    try {
+      const response = await fetch("/api/admin/smm", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "attach", itemId, providerId: String(form.get("providerId")).trim(), confirmed: form.get("confirmed") === "on" }),
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      setCheckMessage("Referensi disimpan. Status akan diperiksa kembali.");
+      setRefresh(value => value + 1);
+    } catch (error) {
+      setCheckMessage(error instanceof Error ? error.message : "Referensi gagal disimpan");
+    } finally {
+      setChecking(false);
+    }
+  }
 
   const grandTotal = items.reduce((sum, it) => sum + it.total_price, 0);
   const totalUnits = items.reduce((sum, it) => sum + it.effective_unit_count, 0);
@@ -468,6 +486,36 @@ export default function AdminOrderDetailPage() {
                       </div>
                       <div>
                         <h3 className="font-black uppercase text-lg leading-tight mb-1">{item.product_name}</h3>
+                        {item.smm_order_jobs && (
+                          <div className="my-2 space-y-2 text-sm break-all">
+                            <p>IndoSMM #{item.smm_order_jobs.service_id} ? {item.smm_order_jobs.status}</p>
+                            <p>Tujuan: {item.target_data}</p>
+                            <p>Order penyedia: {item.smm_order_jobs.provider_order_id ?? "Belum terkonfirmasi"}</p>
+                            {item.smm_order_jobs.status === "review" && item.smm_order_jobs.submitted_at && !item.smm_order_jobs.provider_order_id && (
+                              <form className="space-y-2" onSubmit={event => attachSmmOrder(event, item.id)}>
+                                <label className="block font-bold">ID pesanan dari dashboard IndoSMM
+                                  <input className="block max-w-full rounded border-2 border-black p-2" name="providerId" inputMode="numeric" required />
+                                </label>
+                                <label className="flex gap-2"><input type="checkbox" name="confirmed" required /> Layanan, tautan, dan jumlah sudah cocok di dashboard IndoSMM</label>
+                                <button className="min-h-11 font-bold underline" disabled={checking}>Cocokkan Referensi</button>
+                              </form>
+                            )}
+                            {checkMessage && <p role="status">{checkMessage}</p>}
+                          </div>
+                        )}
+                        {(item.provider_sku_snapshot || item.provider_order_id || item.provider_review) && (
+                          <div className="my-2 space-y-1 text-sm break-words">
+                            <p>SKU: {item.provider_sku_snapshot ?? "Pesanan lama"}</p>
+                            <p>Tujuan penyedia: {item.provider_target ?? "-"}</p>
+                            <p>Referensi Digiflazz: {item.provider_order_id ?? "Belum dikirim"}</p>
+                            <p>Status: {item.provider_status ?? "Menunggu"}{item.provider_review ? ` ? ${item.provider_review}` : ""}</p>
+                            {item.provider_next_check_at && <p>Cek berikutnya: {new Date(item.provider_next_check_at).toLocaleString("id-ID")}</p>}
+                            {order.status === "paid" && <button type="button" onClick={checkProvider} disabled={checking} className="min-h-11 font-bold underline">
+                              {checking ? "Memeriksa..." : "Perbarui Status Digiflazz"}
+                            </button>}
+                            {checkMessage && <p role="status">{checkMessage}</p>}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-gray-600">
                           <span className="bg-gray-100 px-2 py-0.5 rounded border border-gray-300">{item.product_unit_count} akun/paket</span>
                           <span>×</span>

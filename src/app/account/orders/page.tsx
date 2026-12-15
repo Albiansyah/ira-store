@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabaseClient";
+import { accountFetch } from "@/lib/accountClient";
 import { Copy, Check, Download, PackageOpen, ShieldAlert, Key, User } from "lucide-react";
 import Link from "next/link";
 
@@ -22,6 +22,13 @@ type OrderItem = {
   quantity: number;
   total_price: number;
   deliveries: Delivery[];
+  target_data?: string | null;
+  provider_sku_snapshot?: string | null;
+  provider_nickname?: string | null;
+  provider_status?: string | null;
+  provider_review?: string | null;
+  provider_message?: string | null;
+  smm_order_jobs?: { status: string; remains: number | null; message: string | null } | null;
 };
 
 type Order = {
@@ -34,50 +41,37 @@ type Order = {
 export default function CustomerOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function fetchOrders() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        setLoading(false);
-        return;
+      try {
+        const response = await accountFetch("/api/account/orders", { signal: controller.signal });
+        if (!response.ok) throw new Error("Pesanan belum bisa dimuat");
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        setOrders(data.map((order: any) => ({
+          ...order,
+          items: order.order_items.map((item: any) => ({
+            ...item,
+            product_name: item.products?.name ?? "Produk",
+            deliveries: item.order_deliveries ?? [],
+          })),
+        })));
+        setLoadError(false);
+      } catch {
+        if (!controller.signal.aborted) setLoadError(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-
-      // Fetch orders and join with items and deliveries
-      const { data, error } = await supabase
-        .from("orders")
-        .select(`
-          id, status, created_at,
-          order_items (
-            id, quantity, total_price,
-            products (name),
-            order_deliveries (*)
-          )
-        `)
-        .eq("user_id", session.user.id)
-        .order("created_at", { ascending: false });
-
-      if (!error && data) {
-        const formatted = data.map((o: any) => ({
-          id: o.id,
-          status: o.status,
-          created_at: o.created_at,
-          items: o.order_items.map((i: any) => ({
-            id: i.id,
-            product_name: i.products?.name || "Produk Tidak Diketahui",
-            quantity: i.quantity,
-            total_price: i.total_price,
-            // Ubah menjadi array karena bisa jadi ada lebih dari 1 delivery (misal beli 2 API Key)
-            deliveries: i.order_deliveries || [],
-          }))
-        }));
-        setOrders(formatted);
-      }
-      setLoading(false);
     }
-    fetchOrders();
-  }, []);
+    void fetchOrders();
+    const timer = setInterval(fetchOrders, 15000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [retry]);
 
   const handleCopy = (text: string, id: string) => {
     if (!text) return;
@@ -113,7 +107,12 @@ export default function CustomerOrdersPage() {
         </div>
 
         {/* List Orders */}
-        {orders.length === 0 ? (
+        {loadError ? (
+          <div role="alert" className="bg-white border-2 border-black p-6 rounded-xl">
+            <p>Pesanan belum bisa dimuat.</p>
+            <button className="font-bold underline" onClick={() => setRetry(retry + 1)}>Coba Lagi</button>
+          </div>
+        ) : orders.length === 0 ? (
           <div className="bg-white border-4 border-black p-12 rounded-2xl shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] text-center">
             <PackageOpen size={48} className="mx-auto mb-4 text-gray-400" strokeWidth={1.5} />
             <h2 className="text-xl font-black uppercase mb-2">Belum Ada Pesanan</h2>
@@ -133,16 +132,22 @@ export default function CustomerOrdersPage() {
                 {/* Order Header */}
                 <div className="bg-gray-100 border-b-4 border-black p-4 flex flex-wrap justify-between items-center gap-2">
                   <div>
-                    <span className="font-black text-lg uppercase">Order #{order.id.slice(0, 8)}</span>
+                    <span className="font-black text-lg uppercase">Pesanan #{order.id.slice(0, 8)}</span>
                     <p className="text-sm font-bold text-gray-500">
                       {new Date(order.created_at).toLocaleDateString('id-ID', { dateStyle: 'long' })}
                     </p>
                   </div>
                   <span className={`px-3 py-1 border-2 border-black font-black uppercase text-xs shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] ${order.status === 'completed' ? 'bg-green-300' : 'bg-yellow-300'}`}>
-                    {order.status}
+                    {{ pending: "Menunggu pembayaran", paid: "Lunas · menyiapkan produk", completed: "Selesai", cancelled: "Dibatalkan", expired: "Kedaluwarsa", failed: "Gagal" }[order.status] ?? order.status}
                   </span>
                 </div>
 
+                <div className="px-4 pt-4 flex flex-wrap gap-4 text-sm font-bold">
+                  <button onClick={() => handleCopy(order.id, order.id)} className="underline">
+                    {copiedId === order.id ? "Kode tersalin" : "Salin kode transaksi"}
+                  </button>
+                  <Link href={`/status?order=${encodeURIComponent(order.id)}`} className="underline">Cek status pembayaran</Link>
+                </div>
                 {/* Order Items */}
                 <div className="p-4 sm:p-6 space-y-6">
                   {order.items.map((item) => (
@@ -158,6 +163,29 @@ export default function CustomerOrdersPage() {
                           Rp {item.total_price.toLocaleString('id-ID')}
                         </span>
                       </div>
+
+                      {item.smm_order_jobs && (
+                        <div className="mb-4 rounded-lg border border-black p-3 text-sm">
+                          <p className="break-all">Tautan: <strong>{item.target_data}</strong></p>
+                          <p className="font-bold">{{
+                            queued: order.status === "paid" ? "Lunas ? menunggu antrean IndoSMM" : "Menunggu pembayaran",
+                            submitting: "Mengirim ke IndoSMM", processing: "Diproses IndoSMM", completed: "Berhasil",
+                            partial: "Terkirim sebagian", failed: "Gagal", review: "Perlu pemeriksaan admin",
+                          }[item.smm_order_jobs.status] ?? item.smm_order_jobs.status}</p>
+                          {item.smm_order_jobs.remains !== null && <p>Sisa pengiriman: {item.smm_order_jobs.remains.toLocaleString("id-ID")}</p>}
+                        </div>
+                      )}
+
+                      {!item.smm_order_jobs && (item.provider_sku_snapshot || item.target_data) && (
+                        <div className="mb-4 rounded-lg border border-black p-3 text-sm">
+                          <p className="break-words">Tujuan: <strong>{item.target_data}</strong>{item.provider_nickname ? ` ? ${item.provider_nickname}` : ""}</p>
+                          <p className="font-bold">
+                            {item.provider_review ? "Perlu bantuan" : item.provider_status === "Sukses" ? "Berhasil dikirim"
+                              : order.status === "paid" ? "Lunas ? menunggu penyedia" : "Menunggu pembayaran"}
+                          </p>
+                          {item.provider_review && <Link href="/#tanya" className="underline">Hubungi bantuan</Link>}
+                        </div>
+                      )}
 
                       {/* AREA PENGIRIMAN PRODUK (DELIVERIES) */}
                       {item.deliveries && item.deliveries.length > 0 ? (
@@ -257,7 +285,7 @@ export default function CustomerOrdersPage() {
                         // Tampilan jika order status belum selesai / data delivery belum masuk
                         <div className="bg-yellow-50 border-2 border-dashed border-yellow-400 rounded-lg p-4 text-center">
                           <p className="font-bold text-yellow-700 text-sm">
-                            Pesanan sedang diproses. Data akses akan muncul di sini secara otomatis setelah pembayaran terkonfirmasi.
+                            {item.provider_message ?? "Data akses akan muncul di sini setelah produk berhasil dikirim."}
                           </p>
                         </div>
                       )}

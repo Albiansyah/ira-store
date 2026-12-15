@@ -1,7 +1,10 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
-import { mode, reference, slug } from "@/lib/borderpay";
+import { mode, readPayment, reference, slug } from "@/lib/borderpay";
+import { getSupabaseAdmin } from "@/lib/supabaseServerClient";
 import { reconcilePayment } from "@/lib/orderFulfillment";
+
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   const expected = Buffer.from(process.env.BORDERPAY_WEBHOOK_TOKEN ?? "");
@@ -11,12 +14,24 @@ export async function POST(req: Request) {
   }
   const body = await req.json().catch(() => null);
   const data = body?.data;
-  if (body?.event !== "payment.paid" || data?.status !== "paid") return NextResponse.json({ ok: true });
+  const event = req.headers.get("x-borderpay-event") ?? body?.event;
+  if (!["payment.paid", "payment.expired", "payment.failed"].includes(event)) return NextResponse.json({ ok: true });
   try {
-    if (data.slug !== slug || req.headers.get("x-borderpay-mode") !== mode() ||
+    if (data?.slug !== slug || req.headers.get("x-borderpay-mode") !== mode() ||
         typeof data.reference_id !== "string" || !reference.test(data.reference_id)) {
       return NextResponse.json({ error: "Invalid event" }, { status: 400 });
     }
+    if (event !== "payment.paid") {
+      const payment = await readPayment(data.reference_id);
+      if (payment?.status === "expired" || payment?.status === "failed") {
+        const { error } = await getSupabaseAdmin().from("orders")
+          .update({ payment_state: payment.status, reservation_expires_at: new Date().toISOString() })
+          .eq("id", data.reference_id).eq("status", "pending").eq("payment_reference", `borderpay:${mode()}`);
+        if (error) throw error;
+      }
+      return NextResponse.json({ ok: true });
+    }
+    if (data.status !== "paid") return NextResponse.json({ error: "Invalid event" }, { status: 400 });
     return await reconcilePayment(data.reference_id)
       ? NextResponse.json({ ok: true })
       : NextResponse.json({ error: "Payment could not be verified" }, { status: 409 });

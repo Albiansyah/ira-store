@@ -21,6 +21,7 @@ export const productLabels: Record<string, string> = {
   ai: "Produk AI", 
   ai_subscription: "Langganan AI", 
   app: "Aplikasi",
+  smm: "SMM",
 };
 
 // Warna background Neobrutalism per kategori

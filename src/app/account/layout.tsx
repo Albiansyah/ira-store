@@ -18,13 +18,13 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) {
-        router.replace("/login");
+        router.replace(pathname === "/account/orders" ? "/login?next=orders" : "/login");
       } else {
         setEmail(session.user.email ?? "User");
         setLoading(false);
       }
     });
-  }, [router]);
+  }, [pathname, router]);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();

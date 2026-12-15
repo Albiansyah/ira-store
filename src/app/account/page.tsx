@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Package, Wallet, Zap, Star } from "lucide-react";
+import { accountFetch } from "@/lib/accountClient";
 import { supabase } from "@/lib/supabaseClient";
 
 export default function DashboardOverviewPage() {
@@ -15,13 +16,11 @@ export default function DashboardOverviewPage() {
       if (session?.user) {
         setEmail(session.user.email || "Pelanggan");
         
-        const { count: totalOrders } = await supabase.from("orders")
-          .select("*", { count: "exact", head: true }).eq("user_id", session.user.id);
-          
-        const { count: pendingOrders } = await supabase.from("orders")
-          .select("*", { count: "exact", head: true }).eq("user_id", session.user.id).neq("status", "completed");
-
-        setStats({ orders: totalOrders || 0, pending: pendingOrders || 0 });
+        const response = await accountFetch("/api/account/orders").catch(() => null);
+        if (response?.ok) {
+          const orders: { status: string }[] = await response.json();
+          setStats({ orders: orders.length, pending: orders.filter(order => ["pending", "paid"].includes(order.status)).length });
+        }
       }
     }
     loadData();
@@ -66,7 +65,7 @@ export default function DashboardOverviewPage() {
           <p className="font-bold text-black/70">Dapatkan akses ChatGPT, Claude, dan API Key murah khusus reseller di katalog kami.</p>
         </div>
         <Link 
-          href="/" 
+          href="/products"
           className="w-full sm:w-auto shrink-0 bg-white border-2 border-black px-6 py-3 font-black uppercase text-lg shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2"
         >
           Lihat Katalog <ArrowRight size={20} strokeWidth={3} />
@@ -77,7 +76,7 @@ export default function DashboardOverviewPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
         <Link href="/account/orders" className="bg-white border-4 border-black p-6 rounded-2xl shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-y-1 active:shadow-none transition-all group flex items-center justify-between">
           <div>
-            <h4 className="font-black uppercase text-xl mb-1 group-hover:text-cyan-600">Cek Transaksi</h4>
+            <h4 className="font-black uppercase text-xl mb-1 group-hover:text-cyan-600">Pesanan Saya</h4>
             <p className="font-bold text-gray-500 text-sm">Lihat API Key & akun yang kamu beli.</p>
           </div>
           <div className="bg-gray-100 p-2 border-2 border-black rounded-lg">

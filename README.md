@@ -35,17 +35,41 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
-## Pembayaran Border Pay
+## Checkout dan pembayaran
 
-Checkout baru menggunakan QRIS pada project Istore (`istore-wfy1s3fj`). Siapkan konfigurasi server dari `.env.example`.
+Produksi menggunakan `https://www.irastore.web.id`. Jalankan perubahan database dan deploy aplikasi dalam satu jendela rilis karena migrasi mencabut akses browser lama ke tabel katalog, stok, dan pesanan.
 
-1. Jalankan migrasi `supabase/migrations/202612130001_payment_fulfillment.sql` pada database target. Gunakan proyek Supabase uji dengan stok dan nomor WhatsApp uji untuk simulasi.
-2. Masukkan API key test dari project Istore ke `BORDERPAY_API_KEY` dan verification token dari konfigurasi webhook ke `BORDERPAY_WEBHOOK_TOKEN`. Atur `APP_BASE_URL` ke origin toko.
-3. Pasang endpoint `/api/payments/borderpay/callback` di dashboard Border Pay menggunakan URL HTTPS publik yang menuju aplikasi. Terapkan token terbaru jika pengaturan webhook disimpan ulang.
-4. Buat satu pesanan uji, simulasikan pembayaran, lalu cek status pesanan, WhatsApp, stok, dan komisi. Ulangi delivery webhook untuk memeriksa bahwa stok dan komisi tercatat sekali. Gunakan API key live setelah hasil sandbox diverifikasi.
-5. Biarkan kredensial dan endpoint webhook Pakasir tersedia sampai pesanan lama selesai. Checkout baru hanya menggunakan Border Pay.
+1. Pastikan migrasi sebelumnya sudah diterapkan, lalu terapkan `202612150001_checkout_safety.sql` dan `202612150002_store_recommendations.sql` dari folder migrasi, berurutan. Pesanan terikat ke ID pemilik dari sesi pelanggan.
+2. Atur `APP_BASE_URL=https://www.irastore.web.id` di hosting. Set `BORDERPAY_API_KEY` sesuai mode dan `BORDERPAY_WEBHOOK_TOKEN` sesuai token terbaru dari BorderPay. Gunakan URL webhook `https://www.irastore.web.id/api/payments/borderpay/callback`.
+3. Di pengaturan provider Email pada Supabase Auth, nonaktifkan **Confirm email** supaya sign-up langsung mendapat sesi. Gunakan origin toko sebagai Site URL dan izinkan redirect `/reset-password` untuk pemulihan kata sandi. Terapkan migrasi kedua dan deploy sebelum menonaktifkan konfirmasi karena akses mitra lama berbasis email harus sudah diputus. Untuk PPOB aktifkan `DIGIFLAZZ_WEBHOOK_SECRET` dan arahkan webhook Digiflazz ke `https://www.irastore.web.id/api/webhook/digiflazz`.
+4. Uji dengan mode test, database uji, dan data uji. Coba daftar dan langsung masuk, tambahkan beberapa produk, ulangi checkout dengan tagihan yang sama, bayar, cek status webhook, lalu buka Pesanan Saya. Kirim ulang webhook dan cek pembayaran, stok, serta komisi tercatat sekali. Pastikan akun kedua tidak melihat pesanan uji dan browser tamu tidak memperoleh data sensitif.
+5. Untuk pesanan tamu lama, periksa kepemilikan secara manual melalui bantuan. Jangan memindahkan pesanan berdasarkan email akun saja. Pertahankan webhook Pakasir sampai pesanan Pakasir lama selesai. Ganti kredensial stok dan tautan file lama yang sempat dapat dibaca publik melalui penyedia asalnya.
 
-Panduan desain mengacu pada [Unslop karya Damir Sokolovsky](https://github.com/heydamir/unslop) dan [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill).
+
+### Harga Gmail dan rekomendasi
+
+- Di admin, buka daftar produk Gmail dan pilih **Ubah Harga**. Tab toko yang aktif memperbarui harga lewat Supabase Realtime. Jika koneksi Realtime terputus, katalog tetap diperiksa setiap 5 detik.
+- Di admin, buka **Katalog ? Rekomendasi Keranjang**. Pilih kategori pemicu, judul, lalu kategori atau produk tujuan. Aturan **Semua produk** dipakai bila kategori yang dipilih belum punya rekomendasi yang berlaku.
+
+
+### Rilis PPOB, token PLN, dan voucher game
+
+1. Terapkan migrasi `202612150003_digiflazz_delivery.sql` setelah dua migrasi checkout sebelumnya. Set `DIGIFLAZZ_USERNAME`, `DIGIFLAZZ_API_KEY`, `DIGIFLAZZ_WEBHOOK_SECRET`, dan `DIGIFLAZZ_TARGET_SECRET` (minimal 32 karakter acak) di hosting. Set `DIGIFLAZZ_IS_PRODUCTION=false` untuk pengujian bersama BorderPay test dan `true` hanya untuk rilis yang memakai BorderPay live. Cek nickname MLBB dan Free Fire menggunakan kontrak [ihsangan/valid](https://github.com/ihsangan/valid). Mode test dapat memakai endpoint demo dari README repo. Untuk produksi, isi `VALID_NICKNAME_BASE_URL` dengan URL HTTPS yang disetujui untuk trafik toko. Repo sumber berlisensi CC BY-NC-SA 4.0, jadi minta izin pemilik sebelum menyalin atau menjalankan kodenya untuk tujuan komersial. Daftar region yang didukung mengikuti layanan tersebut.
+2. Atur webhook Digiflazz ke `https://www.irastore.web.id/api/webhook/digiflazz` dengan secret yang sama. Jalankan Sinkronisasi PPOB dari admin. Sinkronisasi mengubah data biaya dan ketersediaan dari penyedia. Harga jual, aturan tujuan, serta aktivasi produk dikelola di admin.
+3. Di halaman produk PPOB admin, set jenis tujuan dan batas biaya untuk SKU yang akan dibuka. Untuk MLBB pilih format gabungan ID + zone atau format bertitik sesuai spesifikasi SKU penyedia. Isi awalan operator hanya saat SKU memerlukannya. Voucher kode di halaman ini memakai SKU Digiflazz yang menerima nomor HP sebagai tujuan dan mengembalikan kode di SN. Pasca bayar dan game lain belum menggunakan alur ini. Di mode live, checkout memeriksa saldo Digiflazz terhadap batas biaya pesanan dan pesanan yang masih berjalan.
+4. Jadwalkan GET `/api/cron/digiflazz` sekitar setiap lima menit untuk pengiriman tertunda dan pengecekan pembayaran PPOB ketika webhook BorderPay terlambat dan GET `/api/cron/digiflazz?task=catalog` secara berkala (setidaknya setiap hari) untuk ketersediaan. Gunakan header `Authorization: Bearer <CRON_SECRET>`. Fallback selama status dibuka dan tindakan **Perbarui Status Digiflazz** di detail admin tetap menggunakan referensi yang sama. Katalog yang lebih tua dari 26 jam tidak dipakai untuk penjualan baru.
+5. Uji fixture prepaid Digiflazz untuk sukses, gagal, pending lalu sukses, dan pending lalu gagal. Uji username valid dan invalid MLBB/Free Fire, zone yang salah, token tujuan kedaluwarsa, respons webhook berulang, serta rekonsiliasi tanpa tab pembeli. Setelah seluruh uji sandbox lulus, gunakan SKU nominal kecil dan tujuan milik toko untuk memastikan produk benar-benar diterima sebelum membuka SKU kepada pembeli.
+6. Pesanan lama tanpa snapshot tujuan, pengiriman yang melewati batas retry, dan respons konflik perlu diperiksa lewat detail pesanan dan dashboard Digiflazz. Jika gagal permanen, selesaikan penggantian atau pengembalian dana dari sistem pembayaran setelah memastikan produk belum terkirim. Status gagal tidak memicu pembelian ulang otomatis.
+
+
+### IndoSMM
+
+1. Terapkan migrasi `202612150004_indosmm.sql` setelah migrasi checkout sebelumnya. Masukkan API key akun IndoSMM sebagai `INDOSMM_API_KEY` di environment server.
+2. Buka **Admin ? SMM ? Layanan & harga**. Sinkronkan layanan, simpan kurs sesuai mata uang akun penyedia, lalu pilih platform tujuan dan atur harga jual. Untuk IDR kursnya 1. Untuk USD admin mengisi kurs Rp/USD. Admin dapat memilih harga tetap per 1.000 unit atau markup persentase atas modal. Contoh Rp10.000 modal per 1.000 dengan markup 20% menghasilkan Rp12.000 per 1.000. Pesanan 250 unit menjadi Rp3.000.
+3. Aktifkan layanan terpilih setelah sesuaikan harga, domain tujuan, dan batas jumlah. Sinkronisasi menyimpan layanan baru sebagai draf dan mempertahankan pengaturan jual. Versi ini mendukung layanan **Default** dengan tautan dan jumlah. Harga dan saldo dinilai kembali sebelum penerbitan tagihan dan sebelum order dikirim.
+4. Jadwalkan GET `/api/cron/smm` setiap lima menit untuk pembayaran dan pengiriman tertunda. Jadwalkan GET `/api/cron/smm?task=catalog` setidaknya setiap hari untuk memperbarui rate. Gunakan `Authorization: Bearer <CRON_SECRET>`. Katalog yang lebih tua dari 26 jam tidak dipakai untuk checkout baru.
+5. Set `INDOSMM_ENABLE_ORDERS=true` hanya saat siap menerima pesanan IndoSMM dengan BorderPay live. Gunakan fixture API untuk menguji penolakan, timeout, pengiriman sebagian, dan selesai. Lakukan uji penerimaan live yang disetujui sebelum membuka layanan. Timeout permintaan tambah pesanan masuk pemeriksaan dan tidak dikirim ulang otomatis. Cocokkan referensi melalui detail pesanan admin setelah memeriksa layanan, tautan, dan jumlah pada dashboard IndoSMM.
+
 
 ## Katalog iStore.com
 
@@ -63,11 +87,11 @@ Panduan desain mengacu pada [Unslop karya Damir Sokolovsky](https://github.com/h
 - Pada submenu **Banner**, pilih komunitas atau flash sale. Flash sale memerlukan waktu selesai, dan harga produk diatur pada submenu produk. Banner berhenti tampil ketika waktunya berakhir.
 - Pada submenu **Laporan pelanggan**, ubah status menjadi Baru, Ditinjau, atau Selesai. Bubble bantuan berisi jawaban otomatis berbasis topik dan mengarahkan pelanggan ke form atau cek transaksi.
 - **Cek transaksi** hanya memerlukan kode pesanan dan membaca status internal setiap lima detik selama pembayaran atau pengiriman masih diproses.
-- **Masuk / Daftar** menggunakan Supabase Auth email. Untuk produksi, aktifkan provider email dan masukkan URL `/account` toko ke daftar redirect Auth agar konfirmasi email kembali ke halaman akun.
+- **Masuk / Daftar** menggunakan Supabase Auth email. Toko menggunakan pendaftaran tanpa konfirmasi email. Email tetap diperlukan untuk masuk dan pemulihan kata sandi.
 
 
 ## Login terpadu dan katalog admin
 
-- Gunakan `/account` untuk masuk. Kredensial admin dicek server sebelum alur autentikasi pelanggan. Pengguna yang sudah terverifikasi dan terdaftar sebagai mitra diarahkan ke dashboard mitra.
-- Mitra yang sebelumnya masuk hanya dengan alamat email perlu membuat akun dengan email yang sama dan menyelesaikan konfirmasi email. Pencairan saldo lewat dashboard mitra membutuhkan `supabase/migrations/202612130004_affiliate_identity.sql`.
+- Gunakan `/account` untuk masuk. Kredensial admin dicek server sebelum alur autentikasi pelanggan. Akses mitra memakai ID akun yang terhubung ke profil mitra.
+- Mitra lama perlu menghubungi bantuan untuk menghubungkan profil setelah kepemilikan diperiksa. Pencairan saldo lewat dashboard mitra membutuhkan `supabase/migrations/202612130004_affiliate_identity.sql`.
 - Kelola nama, harga normal, harga promo, status, dan gambar per produk dari submenu kategorinya. Untuk produk dengan riwayat pesanan, nonaktifkan produk agar riwayat tetap dapat ditampilkan. Unggah logo asli memakai penyimpanan dari migrasi katalog. Thumbnail di etalase memakai gambar yang diunggah admin. Produk tanpa upload ditampilkan tanpa thumbnail.

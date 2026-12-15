@@ -2,6 +2,8 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
+import { useCart } from "@/context/CartContext";
+import { accountFetch } from "@/lib/accountClient";
 import { 
   ReceiptText, Search, Copy, Check, Clock, CheckCircle2, XCircle, AlertCircle, ArrowLeft, MessageSquare, RefreshCw
 } from "lucide-react";
@@ -17,9 +19,10 @@ const labels: Record<string, [string, string]> = {
 
 // TAMBAHKAN PROP isEmbedded
 export default function TransactionLookup({ initialCode = "", showForm = true, isEmbedded = false }: { initialCode?: string; showForm?: boolean; isEmbedded?: boolean }) {
+  const { cart, clearCart, isCartLoading } = useCart();
   const [input, setInput] = useState(initialCode);
   const [search, setSearch] = useState({ code: initialCode, version: 0 });
-  const [result, setResult] = useState<{ status?: string; error?: string }>({});
+  const [result, setResult] = useState<{ status?: string; error?: string; paymentUrl?: string }>({});
   const [isPolling, setIsPolling] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -27,11 +30,12 @@ export default function TransactionLookup({ initialCode = "", showForm = true, i
     if (!search.code) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let pollDelay = 5000;
     
     async function check() {
       setIsPolling(true);
       try {
-        const response = await fetch("/api/payments/check", {
+        const response = await accountFetch("/api/payments/check", {
           method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ orderId: search.code }), signal: controller.signal,
         });
@@ -39,15 +43,16 @@ export default function TransactionLookup({ initialCode = "", showForm = true, i
         if (controller.signal.aborted) return;
         
         if (response.ok && typeof data.status === "string") {
-          setResult({ status: data.status });
+          setResult({ status: data.status, paymentUrl: data.paymentUrl });
           setIsPolling(false);
           if (["pending", "paid"].includes(data.status)) {
-            timer = setTimeout(check, 5000);
+            timer = setTimeout(check, pollDelay);
+            pollDelay = Math.min(pollDelay * 2, 30000);
           }
         } else {
           setResult({ error: data.error || "Status belum bisa dimuat" });
           setIsPolling(false);
-          if (response.status >= 500) timer = setTimeout(check, 10000);
+          if (response.status >= 500) timer = setTimeout(check, 30000);
         }
       } catch {
         if (controller.signal.aborted) return;
@@ -59,6 +64,22 @@ export default function TransactionLookup({ initialCode = "", showForm = true, i
     void check();
     return () => { clearTimeout(timer); controller.abort(); };
   }, [search]);
+
+  useEffect(() => {
+    if (isCartLoading || !["paid", "completed"].includes(result.status ?? "")) return;
+    const storageKey = "istore.checkoutAttempt";
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null");
+      if (saved?.orderId !== search.code) return;
+      const currentItems = cart.map(item => ({
+        productId: item.productId, quantity: item.quantity, target_data: item.target_data || null,
+      }));
+      if (JSON.stringify(JSON.parse(saved.fingerprint).items) === JSON.stringify(currentItems)) clearCart();
+      sessionStorage.removeItem(storageKey);
+    } catch {
+      // The payment status still works when browser storage is unavailable.
+    }
+  }, [cart, clearCart, isCartLoading, result.status, search.code]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -175,11 +196,17 @@ export default function TransactionLookup({ initialCode = "", showForm = true, i
         </div>
 
         <div className="mt-8 pt-6 border-t-4 border-black border-dashed flex flex-col sm:flex-row gap-3 relative z-10">
+          {result.paymentUrl && <a className="font-bold underline" href={result.paymentUrl}>Lanjutkan Pembayaran</a>}
+          {["expired", "failed"].includes(result.status ?? "") && (
+            <Link href="/checkout" className="font-bold underline" onClick={() => sessionStorage.removeItem("istore.checkoutAttempt")}>
+              Buat Tagihan Baru
+            </Link>
+          )}
           <Link 
-            href="/products" 
+            href={["paid", "completed"].includes(result.status ?? "") ? "/account/orders" : "/products"}
             className="flex-1 flex items-center justify-center gap-2 px-6 py-3.5 bg-white border-2 border-black font-black uppercase text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all"
           >
-            <ArrowLeft size={18} strokeWidth={3} /> Kembali ke Katalog
+            <ArrowLeft size={18} strokeWidth={3} /> {["paid", "completed"].includes(result.status ?? "") ? "Lihat Pesanan" : "Kembali ke Katalog"}
           </Link>
           <Link 
             href="/#tanya" 

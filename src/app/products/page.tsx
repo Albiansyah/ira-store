@@ -1,86 +1,62 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useEffect, useRef } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { X, Search, ShoppingCart, Minus, Plus, Zap, Smartphone, PackageOpen, SlidersHorizontal, ChevronDown, Check, Gamepad2 } from "lucide-react";
-import { useCart } from "@/context/CartContext";
+import { cartLineKey, useCart } from "@/context/CartContext";
 import ProductMark, { productLabels } from "@/components/ProductMark";
+import { isGameCategory } from "@/lib/productCategories";
+import { toProductRow, type CatalogProduct as Product } from "@/lib/publicCatalog";
+import SmmOrderDialog from "@/components/SmmOrderDialog";
+import DigitalTargetDialog from "@/components/DigitalTargetDialog";
+import type { TargetCheck } from "@/lib/digitalTargets";
 import { ToastContainer, useToast } from "@/components/ui/Toast";
 
 import GmailProducts from "./gmail";
 import EbookProducts from "./ebook";
 import TemplateProducts from "./templates";
 
-interface Product {
-  id: string;
-  name: string;
-  description: string | null;
-  price: number;
-  unitCount: number;
-  productType: string;
-  category?: string | null;
-  imageUrl?: string | null;
-  isActive: boolean;
-  createdAt?: string;
-}
-
-type Category = "gmail" | "ebook" | "app" | "template" | "ppob" | "games" | "ai" | "ai_subscription";
-type SortOption = "default" | "price-asc" | "price-desc" | "flash-sale" | "low-stock";
+type Category = "gmail" | "ebook" | "app" | "template" | "ppob" | "games" | "ai" | "ai_subscription" | "smm";
+type SortOption = "default" | "price-asc" | "price-desc";
 
 const SORT_OPTIONS = [
   { id: "default", label: "Urutkan: Default" },
   { id: "price-asc", label: "Harga: Termurah" },
   { id: "price-desc", label: "Harga: Termahal" },
-  { id: "flash-sale", label: "Sedang Flash Sale" },
-  { id: "low-stock", label: "Stok Tipis" },
 ];
 
-// Fungsi Pendeteksi Game (Cek Kategori DB dulu, kalau kosong cek Nama Produk)
-const isGameCategory = (cat: string | null | undefined, name: string) => {
-  if (cat?.toLowerCase() === "games") return true;
-  const gameKeywords = ["diamond", "free fire", "mobile legends", "pubg", "genshin", "valorant", "voucher", "uc"];
-  return gameKeywords.some(k => name.toLowerCase().includes(k));
-};
-
 export default function ProductsPage() {
-  const router = useRouter();
+  return <Suspense fallback={<main className="p-6">Memuat katalog...</main>}><ProductsCatalog /></Suspense>;
+}
+
+function ProductsCatalog() {
+  const params = useSearchParams();
   const { toasts, addToast: showToast, removeToast } = useToast();
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
+  const [productId, setProductId] = useState<string | null>(null);
   
   const [sortBy, setSortBy] = useState<SortOption>("default");
   const [isSortOpen, setIsSortOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const { addToCart, cart, updateQuantity } = useCart();
-  const cartQuantities = Object.fromEntries(cart.map(item => [item.productId, item.quantity]));
-  const [ppobModal, setPpobModal] = useState<{ isOpen: boolean; product: Product | null; action: "cart" | "buy" }>({ isOpen: false, product: null, action: "cart" });
-  const [targetNumber, setTargetNumber] = useState("");
+  const { addToCart, cart, updateQuantity, catalog, catalogError } = useCart();
+  const allProducts = catalog ?? [];
+  const loadError = catalogError && catalog === null;
+  const isLoading = catalog === null && !loadError;
+  const cartQuantities = Object.fromEntries(cart.map(item => [cartLineKey(item), item.quantity]));
+  const [smmProduct, setSmmProduct] = useState<Product | null>(null);
+  const [ppobProduct, setPpobProduct] = useState<Product | null>(null);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/products", { signal: controller.signal })
-      .then(async response => {
-        if (!response.ok) throw new Error();
-        setAllProducts(await response.json());
-      })
-      .catch(() => { if (!controller.signal.aborted) setLoadError(true); })
-      .finally(() => { if (!controller.signal.aborted) setIsLoading(false); });
-    return () => controller.abort();
-  }, []);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
     const category = params.get("category");
-    if (category === "ai" || category === "ai_subscription" || category === "gmail" ||
-        category === "template" || category === "ebook" || category === "ppob" || category === "games" || category === "app") {
-      setSelectedCategory(category as Category);
-    }
+    setSelectedCategory(category === "ai" || category === "ai_subscription" || category === "gmail" ||
+      category === "template" || category === "ebook" || category === "ppob" || category === "games" || category === "app" || category === "smm"
+      ? category : null);
     setSearchQuery(params.get("q") ?? "");
-  }, []);
+    setProductId(params.get("product"));
+  }, [params]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -94,11 +70,12 @@ export default function ProductsPage() {
 
   const query = searchQuery.trim().toLowerCase();
   
-  const showResults = Boolean(query) || selectedCategory === null ||
-    selectedCategory === "ai" || selectedCategory === "ai_subscription" || selectedCategory === "app";
+  const showResults = Boolean(productId) || Boolean(query) || selectedCategory === null ||
+    selectedCategory === "ai" || selectedCategory === "ai_subscription" || selectedCategory === "app" || selectedCategory === "smm";
     
   // FILTER PRODUK (Sekarang pakai fallback nama)
   const filteredProducts = allProducts.filter(product => {
+    if (productId) return product.id === productId;
     if (!selectedCategory) return true;
     if (selectedCategory === "games") return product.productType === "ppob" && isGameCategory(product.category, product.name);
     if (selectedCategory === "ppob") return product.productType === "ppob" && !isGameCategory(product.category, product.name);
@@ -110,12 +87,6 @@ export default function ProductsPage() {
   const visibleProducts = [...filteredProducts].sort((a, b) => {
     if (sortBy === "price-asc") return a.price - b.price;
     if (sortBy === "price-desc") return b.price - a.price;
-    if (sortBy === "low-stock") return a.unitCount - b.unitCount;
-    if (sortBy === "flash-sale") {
-       const aFlash = (a as any).isFlashSale || a.price < 100000; 
-       const bFlash = (b as any).isFlashSale || b.price < 100000;
-       return aFlash === bFlash ? 0 : aFlash ? -1 : 1;
-    }
     return 0; 
   });
 
@@ -123,48 +94,19 @@ export default function ProductsPage() {
     return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(amount);
   };
 
-  const toProductRow = (product: Product, targetData?: string) => {
-    return {
-      id: product.id, name: product.name, unit_count: product.unitCount, price: product.price,
-      product_type: product.productType, description: product.description, image_url: product.imageUrl,
-      is_active: product.isActive, created_at: product.createdAt, target_data: targetData || null
-    } as any;
-  };
-
-  const handleAddToCart = (product: Product, targetData?: string) => {
-    if ((product.productType === 'ppob' || isGameCategory(product.category, product.name)) && !targetData) {
-      setPpobModal({ isOpen: true, product, action: 'cart' });
-      return false;
-    }
-    const ok = addToCart(toProductRow(product, targetData));
-    if (!ok) showToast("Stok tidak cukup.", "error");
-    else {
-      showToast(`${product.name} ditambahkan!`, "success");
-      setPpobModal({ isOpen: false, product: null, action: 'cart' });
-      setTargetNumber("");
-    }
-    return ok;
-  };
-
-  const handleBuyNow = (product: Product, targetData?: string) => {
-    if ((product.productType === 'ppob' || isGameCategory(product.category, product.name)) && !targetData) {
-      setPpobModal({ isOpen: true, product, action: 'buy' });
+  const handleAddToCart = (product: Product, target?: TargetCheck) => {
+    if (product.productType === "smm") {
+      if (product.smm) setSmmProduct(product);
       return;
     }
-    if (!cartQuantities[product.id]) {
-      const ok = handleAddToCart(product, targetData);
-      if (!ok) return;
-    }
-    router.push("/checkout");
-  };
-
-  const handleSubmitPpob = () => {
-    if (!targetNumber || targetNumber.length < 5) {
-      showToast("Target ID / Nomor HP tidak valid (minimal 5 karakter)", "warning");
+    if (product.productType === "ppob" && !target) {
+      if (product.targetKind) setPpobProduct(product);
+      else showToast("Tujuan produk belum bisa diperiksa.", "error");
       return;
     }
-    if (ppobModal.action === 'cart') handleAddToCart(ppobModal.product!, targetNumber);
-    else handleBuyNow(ppobModal.product!, targetNumber);
+    const ok = addToCart({ ...toProductRow(product, target?.destination), targetCheck: target });
+    if (!ok) showToast("Produk sedang tidak tersedia.", "error");
+    else setPpobProduct(null);
   };
 
   const handleQuantityChange = (productId: string, change: number) => {
@@ -174,13 +116,13 @@ export default function ProductsPage() {
     if (!ok) showToast("Stok tidak cukup.", "error");
   };
 
-  const ProductCard = ({ product }: { product: Product }) => {
+  const renderProductCard = (product: Product) => {
     const inCart = (cartQuantities[product.id] || 0) > 0;
     const quantity = cartQuantities[product.id] || 0;
     const isGame = isGameCategory(product.category, product.name);
 
     return (
-      <div className="group flex flex-col h-full bg-white border-2 border-black rounded-xl overflow-hidden shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-1 hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transition-all duration-200">
+      <div key={product.id} className="group flex flex-col h-full bg-white border-2 border-black rounded-xl overflow-hidden shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:-translate-y-1 hover:shadow-[6px_6px_0px_0px_rgba(0,0,0,1)] transition-all duration-200">
         
         {/* GAMBAR: Di-lock tingginya (h-48) agar seragam semua kartu */}
         <div className="relative w-full h-48 bg-gray-100 border-b-2 border-black overflow-hidden shrink-0">
@@ -202,17 +144,17 @@ export default function ProductsPage() {
         {/* KONTEN & TOMBOL: Pakai grow agar tombol selalu di bawah */}
         <div className="p-5 flex flex-col flex-grow">
           <h4 className="font-black text-lg text-black mb-2 line-clamp-2 min-h-[3.5rem] uppercase leading-tight">
-            {product.name}
+            {productId ? product.name : <Link className="hover:underline" href={`/products?product=${encodeURIComponent(product.id)}`}>{product.name}</Link>}
           </h4>
           
           {/* ─── BAGIAN DESKRIPSI YANG DIPERBARUI ─── */}
           <div className="flex-grow mb-4">
             {product.description ? (
               <>
-                <p className="text-sm font-medium text-gray-600 line-clamp-2 mb-2">{product.description}</p>
+                <p className={`text-sm font-medium text-gray-600 mb-2 ${productId ? "whitespace-pre-wrap" : "line-clamp-2"}`}>{product.description}</p>
                 
                 {/* Tombol Accordion (Hanya muncul jika deskripsi cukup panjang) */}
-                {product.description.length > 60 && (
+                {!productId && product.description.length > 60 && (
                   <details className="group/details">
                     <summary className="text-xs font-black uppercase text-cyan-600 hover:text-black cursor-pointer list-none flex items-center gap-1 select-none outline-none">
                       <span className="group-open/details:hidden flex items-center gap-1">
@@ -236,40 +178,28 @@ export default function ProductsPage() {
           <div className="flex items-end justify-between mb-4 pt-4 border-t-2 border-black border-dashed mt-auto">
             <div className="flex flex-col">
               <span className="text-xs font-bold text-gray-500 mb-0.5">Harga</span>
-              <span className="font-black text-xl text-black">{formatRupiah(product.price)}</span>
+              <span className="font-black text-xl text-black">{formatRupiah(product.price)}{product.productType === "smm" ? " / 1.000" : ""}</span>
             </div>
-            {product.productType === "gmail" && product.unitCount > 0 && (
-              <span className="text-xs font-bold text-black bg-green-300 px-2 py-1 border-2 border-black">
-                Sisa {product.unitCount}
-              </span>
-            )}
           </div>
 
           <div className="space-y-3">
-            {inCart && (
+            {inCart && !["ppob", "smm"].includes(product.productType) && (
               <div className="flex items-center justify-between bg-white border-2 border-black p-1 shadow-[2px_2px_0px_0px_rgba(0,0,0,1)]">
                 <button onClick={() => handleQuantityChange(product.id, -1)} className="w-8 h-8 bg-gray-200 border-2 border-black flex items-center justify-center hover:bg-gray-300 active:translate-y-0.5" disabled={quantity <= 1}>
                   <Minus className="w-4 h-4" />
                 </button>
                 <span className="font-black text-black">{quantity}</span>
-                <button onClick={() => handleQuantityChange(product.id, 1)} className="w-8 h-8 bg-green-400 border-2 border-black flex items-center justify-center hover:bg-green-500 active:translate-y-0.5" disabled={quantity >= product.unitCount}>
+                <button onClick={() => handleQuantityChange(product.id, 1)} className="w-8 h-8 bg-green-400 border-2 border-black flex items-center justify-center hover:bg-green-500 active:translate-y-0.5" >
                   <Plus className="w-4 h-4" />
                 </button>
               </div>
             )}
 
             <div className="flex flex-col gap-2">
-              {!inCart ? (
-                <button onClick={() => handleAddToCart(product)} className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-white text-black border-2 border-black font-bold text-base shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all">
-                  <ShoppingCart className="w-5 h-5" /> Keranjang
-                </button>
-              ) : (
-                <button onClick={() => router.push("/checkout")} className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-blue-300 text-black border-2 border-black font-bold text-base shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-blue-400 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all">
-                  <ShoppingCart className="w-5 h-5" /> Checkout
-                </button>
-              )}
-
-              <button onClick={() => handleBuyNow(product)} className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-yellow-400 text-black border-2 border-black font-bold text-base shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all">
+              <button onClick={() => handleAddToCart(product)} className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-white text-black border-2 border-black font-bold text-base shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-gray-50">
+                <ShoppingCart className="w-5 h-5" /> Keranjang
+              </button>
+              <button onClick={() => handleAddToCart(product)} className="w-full flex items-center justify-center gap-2 px-3 py-2.5 bg-yellow-400 text-black border-2 border-black font-bold text-base shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all">
                 <Zap className="w-5 h-5" /> Beli
               </button>
             </div>
@@ -298,7 +228,7 @@ export default function ProductsPage() {
                 type="search" 
                 placeholder="Cari nama produk atau kata kunci..." 
                 value={searchQuery}
-                onChange={event => setSearchQuery(event.target.value)} 
+                onChange={event => { setSearchQuery(event.target.value); setProductId(null); }}
                 className="w-full pl-11 pr-4 py-3 bg-white border-2 border-black rounded-lg text-black font-bold placeholder:text-gray-400 outline-none! ring-0! ring-offset-0! focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]! focus:-translate-y-0.5 transition-all appearance-none" 
               />
             </div>
@@ -340,7 +270,7 @@ export default function ProductsPage() {
 
           <nav className="flex flex-wrap gap-2 sm:gap-3 pb-2" aria-label="Kategori produk">
             <button 
-              onClick={() => setSelectedCategory(null)}
+              onClick={() => { setSelectedCategory(null); setProductId(null); }}
               className={`px-4 sm:px-5 py-2 border-2 border-black font-bold text-xs sm:text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all outline-none! ring-0! appearance-none ${
                 selectedCategory === null 
                   ? "bg-yellow-400 translate-x-1 translate-y-1 shadow-none" 
@@ -349,10 +279,10 @@ export default function ProductsPage() {
             >
               Semua Kategori
             </button>
-            {(["ai_subscription", "ai", "gmail", "template", "ebook", "ppob", "games", "app"] as const).map(type => (
+            {(["ai_subscription", "ai", "gmail", "template", "ebook", "ppob", "games", "app", "smm"] as const).map(type => (
               <button 
                 key={type} 
-                onClick={() => setSelectedCategory(type)}
+                onClick={() => { setSelectedCategory(type); setProductId(null); }}
                 className={`px-4 sm:px-5 py-2 border-2 border-black font-bold text-xs sm:text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all outline-none! ring-0! appearance-none ${
                   selectedCategory === type 
                     ? "bg-yellow-400 translate-x-1 translate-y-1 shadow-none" 
@@ -371,7 +301,7 @@ export default function ProductsPage() {
           <div className="space-y-8">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b-4 border-black border-dashed pb-4">
               <h2 className="text-2xl font-black uppercase">
-                {searchQuery ? `Hasil: "${searchQuery}"` : selectedCategory ? (productLabels as any)[selectedCategory] || selectedCategory : "Semua Produk"}
+                {productId ? "Detail Produk" : searchQuery ? `Hasil: "${searchQuery}"` : selectedCategory ? (productLabels as any)[selectedCategory] || selectedCategory : "Semua Produk"}
               </h2>
               {visibleProducts.length > 0 && <span className="font-bold bg-black text-white px-3 py-1 text-sm">{visibleProducts.length} produk</span>}
             </div>
@@ -383,10 +313,8 @@ export default function ProductsPage() {
                 ))}
               </div>
             ) : visibleProducts.length > 0 ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-                {visibleProducts.map((product) => (
-                  <ProductCard key={product.id} product={product} />
-                ))}
+              <div className={productId ? "max-w-2xl" : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6"}>
+                {visibleProducts.map(renderProductCard)}
               </div>
             ) : (
               <div className="text-center py-24 bg-white border-4 border-black border-dashed shadow-[8px_8px_0px_0px_rgba(0,0,0,1)]">
@@ -394,7 +322,7 @@ export default function ProductsPage() {
                 <h3 className="text-2xl font-black mb-2 uppercase">Produk tidak ditemukan</h3>
                 <p className="font-medium text-gray-600 mb-6">Coba kata kunci lain atau ubah filter.</p>
                 <button 
-                  onClick={() => { setSearchQuery(""); setSelectedCategory(null); setSortBy("default"); }} 
+                  onClick={() => { setSearchQuery(""); setSelectedCategory(null); setProductId(null); setSortBy("default"); }}
                   className="px-6 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all outline-none! ring-0!"
                 >
                   Reset Semua Filter
@@ -425,7 +353,7 @@ export default function ProductsPage() {
                 {allProducts.filter(p => p.productType === 'ppob' && !isGameCategory(p.category, p.name)).length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                     {allProducts.filter(p => p.productType === 'ppob' && !isGameCategory(p.category, p.name)).map((product) => (
-                      <ProductCard key={product.id} product={product} />
+                      renderProductCard(product)
                     ))}
                   </div>
                 ) : (
@@ -453,7 +381,7 @@ export default function ProductsPage() {
                 {allProducts.filter(p => isGameCategory(p.category, p.name)).length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
                     {allProducts.filter(p => isGameCategory(p.category, p.name)).map((product) => (
-                      <ProductCard key={product.id} product={product} />
+                      renderProductCard(product)
                     ))}
                   </div>
                 ) : (
@@ -469,48 +397,17 @@ export default function ProductsPage() {
 
       <ToastContainer toasts={toasts} onRemove={removeToast} />
 
-      {ppobModal.isOpen && ppobModal.product && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
-          <div className="bg-white border-4 border-black p-8 w-full max-w-md shadow-[8px_8px_0px_0px_rgba(0,0,0,1)] relative animate-in zoom-in-95 duration-200">
-            <button
-              onClick={() => { setPpobModal({ isOpen: false, product: null, action: 'cart' }); setTargetNumber(""); }}
-              className="absolute top-4 right-4 text-black bg-gray-200 border-2 border-black p-1 hover:bg-gray-300 active:translate-y-0.5 outline-none! ring-0!"
-            >
-              <X className="w-5 h-5 font-bold" />
-            </button>
-
-            <div className="mb-6">
-              <h3 className="text-2xl font-black text-black mb-2 uppercase">Target Topup</h3>
-              <p className="text-sm font-bold text-gray-600">
-                Masukkan tujuan untuk: <br/>
-                <span className="text-black bg-yellow-300 px-1 mt-1 inline-block border border-black">{ppobModal.product.name}</span>
-              </p>
-            </div>
-
-            <div className="space-y-5">
-              <div>
-                <label className="block text-sm font-black text-black mb-2 uppercase">
-                  {isGameCategory(ppobModal.product.category, ppobModal.product.name) ? 'ID Game / Zone ID' : 'Nomor HP Tujuan'}
-                </label>
-                <input
-                  type="text"
-                  placeholder={isGameCategory(ppobModal.product.category, ppobModal.product.name) ? "Contoh: 12345678 (1234)" : "081234567890"}
-                  value={targetNumber}
-                  onChange={(e) => setTargetNumber(e.target.value)}
-                  className="w-full bg-white border-2 border-black px-4 py-3 text-black font-bold placeholder:text-gray-300 outline-none! ring-0! ring-offset-0! focus:shadow-[4px_4px_0px_0px_rgba(0,0,0,1)]! focus:-translate-y-0.5 transition-all appearance-none"
-                  autoFocus
-                />
-              </div>
-
-              <button
-                onClick={handleSubmitPpob}
-                className="w-full py-3.5 bg-green-400 border-2 border-black text-black font-black uppercase shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] hover:bg-green-500 active:translate-x-1 active:translate-y-1 active:shadow-none transition-all outline-none! ring-0!"
-              >
-                Lanjutkan
-              </button>
-            </div>
-          </div>
-        </div>
+      {smmProduct?.smm && (
+        <SmmOrderDialog product={{ ...smmProduct, smm: smmProduct.smm }}
+          onClose={() => setSmmProduct(null)} onAdd={(link, quantity) => {
+            const success = addToCart({ ...toProductRow(smmProduct, link), smmQuantity: quantity });
+            if (success) setSmmProduct(null);
+            return success;
+          }} />
+      )}
+      {ppobProduct?.targetKind && (
+        <DigitalTargetDialog product={{ ...ppobProduct, targetKind: ppobProduct.targetKind }}
+          onConfirm={target => handleAddToCart(ppobProduct, target)} onClose={() => setPpobProduct(null)} />
       )}
     </main>
   );

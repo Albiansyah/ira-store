@@ -11,13 +11,14 @@ import { supabase } from "@/lib/supabaseClient";
 const shortcuts = [
   ["/products?category=ai_subscription", "Langganan AI"],
   ["/products?category=ppob", "Pulsa & PPOB"],
+  ["/products?category=smm", "SMM"],
   ["/account/affiliate", "Program Mitra"],
   ["/#faq", "FAQ"],
 ];
 
 export default function Header() {
   const path = usePathname();
-  const { totalItems } = useCart();
+  const { totalItems, setCartOpen } = useCart();
   const admin = path.startsWith("/admin");
 
   const [isExploreOpen, setIsExploreOpen] = useState(false);
@@ -122,10 +123,10 @@ export default function Header() {
             </Link>
           )}
 
-          <Link href="/checkout" className="relative flex items-center justify-center w-11 h-11 bg-cyan-300 border-2 border-black rounded-lg shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-cyan-400 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" aria-label={`Keranjang, ${totalItems} item`}>
+          <button type="button" onClick={() => { setIsMobileMenuOpen(false); setCartOpen(true); }} className="relative flex items-center justify-center w-11 h-11 bg-cyan-300 border-2 border-black rounded-lg shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-cyan-400 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all" aria-label={`Keranjang, ${totalItems} item`}>
             <ShoppingBag size={20} strokeWidth={2.5} />
             {totalItems > 0 && <span className="absolute -top-2 -right-2 flex h-6 w-6 items-center justify-center rounded-full bg-red-500 border-2 border-black text-[10px] font-black text-white shadow-sm">{totalItems}</span>}
-          </Link>
+          </button>
         </div>
 
         {/* TOMBOL HAMBURGER MOBILE */}
@@ -179,9 +180,9 @@ export default function Header() {
                       <UserRound size={18} /> Masuk / Daftar
                     </Link>
                   )}
-                  <Link href="/checkout" className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 text-sm">
-                    <ShoppingBag size={18} /> Cart ({totalItems})
-                  </Link>
+                  <button type="button" onClick={() => { setIsMobileMenuOpen(false); setCartOpen(true); }} className="flex-1 flex items-center justify-center gap-2 px-4 py-3 bg-yellow-400 border-2 border-black font-black uppercase shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] active:translate-y-1 text-sm">
+                    <ShoppingBag size={18} /> Keranjang ({totalItems})
+                  </button>
                 </div>
               </>
             ) : (

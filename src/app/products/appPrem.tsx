@@ -1,47 +1,17 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import { Download, Star, MonitorSmartphone, ChevronDown } from "lucide-react";
-import { useRouter } from "next/navigation";
-
-interface Product {
-  id: string;
-  name: string;
-  description: string | null;
-  price: number;
-  unitCount: number;
-  productType: string;
-  imageUrl?: string | null;
-}
+import { useCart } from "@/context/CartContext";
+import { toProductRow } from "@/lib/publicCatalog";
 
 interface AppPremiumProductsProps {
   onBack?: () => void;
 }
 
 export default function AppPremiumProducts({ onBack }: AppPremiumProductsProps) {
-  const router = useRouter();
-  const [apps, setApps] = useState<Product[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-
-  // ─── FETCH DATA DARI BACKEND ───
-  useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/products", { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error();
-        const data = await res.json();
-        // Filter hanya produk yang tipenya 'app'
-        const appProducts = data.filter((p: Product) => p.productType === "app");
-        setApps(appProducts);
-      })
-      .catch((err) => {
-        if (!controller.signal.aborted) console.error("Gagal load data app:", err);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setIsLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
+  const { addToCart, catalog, catalogError } = useCart();
+  const apps = (catalog ?? []).filter(product => product.productType === "app");
+  const isLoading = !catalog && !catalogError;
 
   const formatRupiah = (amount: number) => {
     return new Intl.NumberFormat("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0 }).format(amount);
@@ -145,7 +115,7 @@ export default function AppPremiumProducts({ onBack }: AppPremiumProductsProps) 
 
                 <div className="mt-auto">
                   <button 
-                    onClick={() => router.push('/checkout')} // Atau sesuaikan dengan fungsi handleAddToCart
+                    onClick={() => addToCart(toProductRow(app))}
                     className="w-full py-2.5 bg-yellow-400 border-2 border-black text-black font-black uppercase text-sm shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] hover:bg-yellow-500 active:translate-x-[3px] active:translate-y-[3px] active:shadow-none transition-all !outline-none !ring-0"
                   >
                     Beli Sekarang

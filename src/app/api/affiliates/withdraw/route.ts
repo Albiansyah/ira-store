@@ -13,7 +13,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Minimal penarikan Rp50.000. Periksa informasi rekening." }, { status: 400 });
     }
     const { data, error } = await account.db.rpc("request_affiliate_withdrawal", {
-      partner_email: account.email, requested_amount: amount, requested_bank: bank,
+      partner_email: account.affiliate.email, requested_amount: amount, requested_bank: bank,
     });
     if (error) throw error;
     if (!data) return NextResponse.json({ error: "Saldo tidak mencukupi atau akun tidak aktif" }, { status: 409 });

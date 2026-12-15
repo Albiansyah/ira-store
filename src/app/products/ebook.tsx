@@ -4,7 +4,6 @@ import { BookOpen, Check, ShoppingCart, Zap, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { loadCategory } from "@/lib/publicCatalog";
 import type { ProductRow } from "@/lib/types";
-import { useRouter } from "next/navigation";
 import { useCart } from "@/context/CartContext";
 
 interface EbookProductsProps {
@@ -17,7 +16,6 @@ export default function EbookProducts({ onBack }: EbookProductsProps) {
   const [error, setError] = useState<string | null>(null);
 
   const { cart, addToCart, buyNow: buyNowContext } = useCart();
-  const router = useRouter();
 
   // Load e-book products
   useEffect(() => {
@@ -49,13 +47,7 @@ export default function EbookProducts({ onBack }: EbookProductsProps) {
   // Handler untuk beli sekarang
   function handleBuyNow(product: ProductRow) {
     const success = buyNowContext(product);
-    if (success) {
-      setTimeout(() => {
-        router.push("/checkout");
-      }, 100);
-    } else {
-      alert("Gagal memproses pembelian.");
-    }
+    if (!success) alert("Produk belum bisa ditambahkan. Periksa stoknya.");
   }
 
   return (
