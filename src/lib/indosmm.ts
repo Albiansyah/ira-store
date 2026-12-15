@@ -35,6 +35,14 @@ export async function getSmmBalance() {
   return { balance, currency } as const;
 }
 
+function catalogLabel(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return "";
+  // PostgreSQL rejects unpaired UTF-16 surrogates in JSON. Count Unicode
+  // characters when truncating so emoji at the boundary stay intact.
+  const clean = value.replace(/[\uD800-\uDFFF]/gu, "\uFFFD").replace(/\p{Cc}+/gu, " ").trim();
+  return Array.from(clean).slice(0, maxLength).join("").trimEnd();
+}
+
 export function normalizeSmmServices(raw: unknown): SmmService[] {
   if (!Array.isArray(raw)) throw new Error("Invalid IndoSMM catalog");
   const products = new Map<string, SmmService>();
@@ -44,10 +52,10 @@ export function normalizeSmmServices(raw: unknown): SmmService[] {
     const rate = typeof value.rate === "string" || typeof value.rate === "number" ? String(value.rate) : "";
     const min = Number(value.min);
     const max = Number(value.max);
-    const name = typeof value.name === "string" ? value.name.trim().slice(0, 120) : "";
+    const name = catalogLabel(value.name, 120);
     if (!/^[1-9]\d{0,12}$/.test(id) || !name || !rateUnits(rate) ||
         !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || min > max || max > 1_000_000) continue;
-    products.set(id, { id, name, rate, min, max, category: typeof value.category === "string" ? value.category.slice(0, 120) : "" });
+    products.set(id, { id, name, rate, min, max, category: catalogLabel(value.category, 120) });
   }
   if (!products.size) throw new Error("No supported IndoSMM services");
   return [...products.values()];
